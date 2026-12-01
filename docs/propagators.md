@@ -1,52 +1,67 @@
-# Reference trajectories and the SGP4 fit
+# Propagators, Frames & Sampling
 
-The reference trajectory supplies observations. The fitted forward model is **always SGP4**. Default `get_propagator()` and `propagate()` use bundled gmatpy for numerical reference generation. Supplied ephemerides skip this generation step.
+In TLE Tailor, **trajectory generation** and **TLE fitting** are cleanly separated:
 
-| Reference source | Purpose | Initial input |
+1. A propagator generates (or loads) reference TEME Cartesian samples `(t, r, v)`.
+2. The fitter adjusts an **SGP4** model until SGP4 matches those TEME states as closely as possible.
+
+That means **the fitted forward model is always SGP4**, even when the reference trajectory came from high-fidelity numerical integration in GMAT or onboard GPS fixes.
+
+| Source | Typical use | Initial input |
 | --- | --- | --- |
-| **gmatpy (default)** | Numerical deployment/orbit prediction | Declared osculating Cartesian state, or a TLE evaluated once to obtain a state |
-| Supplied ephemeris | Fit existing predicted/measured samples directly | UTC Cartesian samples in declared TEME/ITRS, km/km/s |
-| SGP4 (explicit) | Primarily validation/round-trip consistency | Existing TLE mean elements |
-| External GMAT (advanced) | Use an already configured separate native API | Declared Cartesian state or TLE-derived state |
+| **`gmatpy` (default)** | Pre-launch & deployment predictions | `CartesianState` (osculating) or `TLEOrbit` |
+| **Supplied ephemeris** | Fitting GPS telemetry, Modified ITC (`MEME`), or external ephemerides | `Ephemeris` / Feather / Modified ITC (`TEME`, `ITRS`, `MEME`, `EarthICRF`) |
+| **`sgp4`** | Round-trip validation (`validate-roundtrip`) | Existing `TLEOrbit` mean elements |
+| **`sgp4-xp`** | Optional Type 4 SGP4-XP propagation/round-trip (BYOB USSF binaries) | Type 4 `TLEOrbit` or `Sgp4XpSatellite` |
+| **`gmat` (external local API)** | Custom external GMAT plugins, propagators, or Jupiter gravity | `CartesianState` or `TLEOrbit` |
+| **Custom propagator** | Plug in Orekit, Poliastro, or your own force model | Implements `propagate(initial, times) -> Ephemeris` |
 
-## Numerical reference generation
+---
+
+## Generating a numerical reference in Python
 
 ```python
 import numpy as np
+import tle_tailor
 from tle_tailor.propagation import CartesianState, get_propagator
 
 initial = CartesianState(
-    [7000, 0, 0, 0, 5.3, 5.3], '2024-01-01T00:00:00Z',
-    frame='EarthMJ2000Eq',
+    [7000.0, 0.0, 0.0, 0.0, 5.3, 5.3],
+    "2024-01-01T00:00:00Z",
+    frame="EarthMJ2000Eq",
 )
+
 backend = get_propagator(
-    forces={'degree': 8, 'order': 8, 'sun': True, 'moon': True,
-            'srp': False, 'drag': True, 'f107': 150, 'f107a': 150, 'kp': 3},
-    spacecraft={'mass_kg': 15, 'drag_area_m2': 0.087},
-    accuracy=1e-12, max_step_s=60,
+    "gmatpy",
+    forces={"degree": 8, "order": 8, "sun": True, "moon": True, "srp": False, "drag": True,
+            "f107": 150, "f107a": 150, "kp": 3},
+    spacecraft={"mass_kg": 15.0, "drag_area_m2": 0.087},
+    accuracy=1e-12,
+    max_step_s=60.0,
 )
+
 samples = backend.propagate(initial, np.arange(0.0, 12001.0, 120.0))
-times, states = samples.as_fitter_inputs()
+result = tle_tailor.fit_tle(samples, method="fd", fixed_bstar=1e-4)
+print("\n".join(result.tle_lines))
 ```
 
-These are example force/spacecraft assumptions, not a universal CubeSat model. `forces`/`spacecraft` dictionaries are passed as gmatpy configuration, and the native model rejects unsupported values. [Deployment elements](deployment.md) shows the explicit Keplerian conversion. [gmatpy](gmatpy.md) explains default forces and scientific-data coverage.
+Notice `get_propagator(...)` accepts plain Python dicts for `forces` and `spacecraft` so you don't have to import native GMAT classes ahead of time — invalid fields raise an explicit error before integration. Need `as_fitter_inputs()` for legacy fitters or `to_dataframe()` to export a Feather file? Both live directly on [`Ephemeris`](api.md#propagation-api-tle_tailorpropagation).
 
-For an SGP4 fit, pass `times` and `states` to `tle_tailor.fitting.tlefit_equinoctial_eph_fd.test_tle_fit_normalized_equinoctial`, or the corresponding JAX function. Their historical return tuple is retained. The [complete script](../tle_tailor/examples/scripts/deployment.py) and shared [reporting helper](../tle_tailor/examples/scripts/_fitting.py) demonstrate the existing controls, exported TLE and physical error measurements without copying solver code into a notebook.
+---
 
-## Frames, time and samples
+## Frames, time & sampling rules
 
-`CartesianState` accepts `EarthMJ2000Eq`, `EarthICRF`, `TEME` or `ITRS`; declare the actual source frame. Its epoch must be aware UTC/ISO8601 with an offset, its position/velocity km/km/s. It copies the input vector. Generic ECI/ECEF and arbitrary osculating elements are not SGP4 mean elements.
+- **Supported `CartesianState` frames:** `"EarthMJ2000Eq"`, `"EarthICRF"`, `"TEME"`, or `"ITRS"`. Generic labels like `"ECI"` or `"ECEF"` are rejected because ambiguity in frame realization or rotating-frame velocity ruins a fit.
+- **Time scale & precision:** Epochs must be timezone-aware UTC (ISO 8601 strings with `Z`/offset or aware `datetime` / `pd.Timestamp`). Elapsed `times` must be finite, nonnegative, nondecreasing SI seconds from `initial.epoch`.
+- **Leap-second boundaries:** Because SGP4's Python `jday_datetime` bridge uses Gregorian datetimes, trajectories crossing a UTC leap second are rejected explicitly rather than silently misaligning by 1 second (~7.5 km in LEO).
+- **`TLEOrbit.from_lines(l1, l2, epoch=...)`:** Preserves the original TLE mean elements, optionally re-anchoring `t = 0` at a new `epoch`. When handed to `gmatpy` or `gmat`, SGP4 evaluates the osculating TEME state at `epoch` and numerically integrates from there.
+- **Immutable TEME output:** Every `Ephemeris` holds read-only `(N, 2, 3)` TEME arrays (`km` and `km/s`) and UTC timestamps, making it safe to slice or inspect without mutating upstream samples.
 
-`TLEOrbit.from_lines(line1, line2)` takes mean elements in their existing TLE. `TLEOrbit(satellite, epoch=...)` can choose a sampling reference epoch without relabeling those elements. A TLE-derived numerical trajectory starts by evaluating SGP4 at that epoch to obtain an osculating TEME state, then propagates with the selected numerical forces. It is not necessarily identical to continuing SGP4.
+---
 
-Times are nonnegative, nondecreasing elapsed SI seconds. Each call starts a fresh trajectory. Empty/duplicate times are supported by the sampling API; the generic ephemeris fitting command requires unique observations. UTC leap-second crossings are rejected because the fitters use Python datetime subtraction.
+## Choosing or registering another backend
 
-Returned `Ephemeris` contains aware UTC timestamps and read-only TEME samples with shape `(N, 2, 3)`, km/km/s. `as_fitter_inputs()` returns the arrays expected by both fitters. `to_dataframe()` labels columns and carries frame/unit/backend metadata; save it with `to_feather()` for the [direct fit command](ephemerides.md). Caller-owned data can live outside the package.
-
-## Explicit alternatives
-
-Use `get_propagator('sgp4')` with a `TLEOrbit` for round-trip validation. Arbitrary Cartesian states are rejected by SGP4. The simple command is `uv run tle-tailor validate-roundtrip`; [theory](theory.md) explains why trajectory agreement matters more than exact TLE text.
-
-Use `get_propagator('gmat', api_path=..., python_executable=...)` for the [external GMAT worker](local_gmat.md). It runs the compatible binding in a separate subprocess. The `TLE_TAILOR_PROPAGATOR` environment override on basic EQN studies and their `--propagator` options remain available.
-
-Custom backends implement `propagate(initial, times) -> Ephemeris` and can be registered with `register_propagator(name, factory)` or passed directly to `propagate(..., propagator=instance)`. Their returned timestamps must exactly match the requested sampling grid. This preserves alternative library integration without changing the SGP4 fit.
+- **SGP4 self-check:** `get_propagator("sgp4")` samples a `TLEOrbit` directly with SGP4 (`CartesianState` is rejected since you can't sample an arbitrary state directly with mean-element SGP4). Or run `uv run tle-tailor validate-roundtrip` on the CLI.
+- **SGP4-XP (optional Type 4 binaries):** `get_propagator("sgp4-xp", lib_path=...)` propagates Type 4 TLEs via user-supplied USSF `Sgp4Prop` binaries, and `tle_tailor.fit_tle(..., model="sgp4-xp")` fits 8-parameter Type 4 TLEs (`BTERM` + `AGOM`). See [SGP4-XP (Type 4)](sgp4-xp.md).
+- **External GMAT worker:** `get_propagator("gmat", api_path=..., python_executable=...)` isolates a local GMAT C++ Python binding in a fresh subprocess. See [External local GMAT](local_gmat.md).
+- **Custom backend:** Implement `propagate(initial, times) -> Ephemeris` returning the exact requested timestamp grid and either pass the instance to `propagate(..., propagator=my_backend)` or register it once via `register_propagator("my_name", my_factory)`.

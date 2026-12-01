@@ -59,7 +59,7 @@
         "--no-plots"
       ],
       "original_differences": [
-        "The current notebook source-backend selector and ephemeris fitter have been reconciled into this script; SGP4 is the default and gmatpy/local gmat can be selected.",
+        "The current notebook source-backend selector and ephemeris fitter have been reconciled into this script; gmatpy is the default and sgp4/local gmat can be selected.",
         "The single-orbit fit and four fit-span cases run from the script. Original catalog, damping, and plotting studies remain in the preserved notebook."
       ]
     },
@@ -80,7 +80,7 @@
         "--no-plots"
       ],
       "original_differences": [
-        "The current notebook source-backend selector and ephemeris fitter have been reconciled into this script; SGP4 is the default and gmatpy/local gmat can be selected.",
+        "The current notebook source-backend selector and ephemeris fitter have been reconciled into this script; gmatpy is the default and sgp4/local gmat can be selected.",
         "The single-orbit fit and four fit-span cases run from the script. Original catalog, damping, and plotting studies remain in the preserved notebook."
       ]
     },

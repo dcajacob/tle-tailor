@@ -135,19 +135,19 @@ def test_optional_skips_remain_visible_without_waiving_required_tests(tmp_path):
 
 def test_clean_install_is_bound_to_exact_wheel_not_just_version():
     receipt = dict(schema_version=1, status='passed', outside_checkout=True,
-                   project_version='0.1.0rc1', gmatpy_version='0.2.1', wheel_sha256='old-artifact')
-    assert RELEASE.validate_install_receipt(receipt, 'new-artifact', '0.1.0rc1')
+                   project_version='0.2.0', gmatpy_version='0.2.1', wheel_sha256='old-artifact')
+    assert RELEASE.validate_install_receipt(receipt, 'new-artifact', '0.2.0')
     receipt['wheel_sha256'] = 'new-artifact'
-    assert not RELEASE.validate_install_receipt(receipt, 'new-artifact', '0.1.0rc1')
+    assert not RELEASE.validate_install_receipt(receipt, 'new-artifact', '0.2.0')
     receipt['outside_checkout'] = False
-    assert RELEASE.validate_install_receipt(receipt, 'new-artifact', '0.1.0rc1')
+    assert RELEASE.validate_install_receipt(receipt, 'new-artifact', '0.2.0')
 
 
 @pytest.fixture
 def simulated_gate_commands(tmp_path, monkeypatch):
     root = tmp_path/'source'; root.mkdir()
     output = tmp_path/'evidence'
-    (root/'pyproject.toml').write_text('[project]\nversion="0.1.0rc1"\n')
+    (root/'pyproject.toml').write_text('[project]\nversion="0.2.0"\n')
     for name in RELEASE.TEST_FILES:
         path = root/'tle_tailor/tests'/name; path.parent.mkdir(parents=True, exist_ok=True); path.write_text('')
     manifest = root/'tle_tailor/validation/accuracy_cases.json'; manifest.parent.mkdir(parents=True)

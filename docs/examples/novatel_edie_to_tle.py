@@ -139,7 +139,7 @@ def simulate_log(path):
     epochs = Time(samples.timestamps.to_pydatetime())
     rep = CartesianRepresentation(samples.states[:, 0].T * u.km,
              differentials=CartesianDifferential(samples.states[:, 1].T * u.km / u.s))
-    with iers.conf.set_temp("auto_download", False):
+    with iers.conf.set_temp("auto_download", False), iers.conf.set_temp("auto_max_age", None):
         fixed = TEME(rep, obstime=epochs).transform_to(ITRS(obstime=epochs))
     position, velocity = fixed.cartesian.xyz.to_value(u.m).T, fixed.velocity.d_xyz.to_value(u.m/u.s).T
     with path.open("xb") as stream:

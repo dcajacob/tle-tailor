@@ -100,8 +100,7 @@ def solution_residuals(t, ephemeris, solve_sat):
         # Obs - Nom
         jd, jdf = jday_datetime(t[offset_idx])
         res = np.array(ephemeris[offset_idx]) - np.array(solve_sat.model.sgp4(jd, jdf)[1:])
-        b = np.concatenate((res[0], res[1]))
-        bs.append(np.linalg.norm(b.T @ b))
+        bs.append(np.linalg.norm(res[0]))
         
     return np.array(bs)
 

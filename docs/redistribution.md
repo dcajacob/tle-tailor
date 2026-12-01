@@ -1,9 +1,8 @@
-# Included code, data and notices
+# Licensing & Notices
 
-Project code retains the MIT [LICENSE](../LICENSE). Adapted python-sgp4/JAX code retains its upstream credits and complete [MIT notice](../licenses/python-sgp4-MIT.txt). [NOTICE](../NOTICE) records retained attribution. gmatpy and other libraries are installed as separate dependencies and carry their own notices; TLE Tailor does not vendor their native trees.
+- **Project license:** MIT ([LICENSE](../LICENSE))
+- **Third-party & upstream attribution:** Recorded in [NOTICE](../NOTICE), including Brandon Rhodes's `python-sgp4` MIT attribution ([`licenses/python-sgp4-MIT.txt`](../licenses/python-sgp4-MIT.txt)). `gmatpy` and optional dependencies remain separate upstream packages with their own licenses.
 
-The historical attributed `coarse_fit.py` helper is retained in local research history but is excluded from packages and is not needed by supported runtime paths. No licensing change is made by moving examples. Frozen public comparison files and their notices are retained for reproducible algorithm comparisons.
+## Built distribution boundary
 
-Historical mission datasets, provider ephemerides, catalogs, BSPs, papers, original research notebook outputs and private mission workflows are not bundled as public sample data. Supply authorized inputs externally when a data-backed workflow needs them. Do not include private data, credential files or generated outputs when sharing your work. Example placeholder identifiers are not assigned spacecraft identities.
-
-The built distributions have an explicit content boundary in `distribution-policy.json`; that boundary is separate from the entire historical source checkout. Required project/upstream licenses and attribution notices remain in the distribution.
+Built wheels and source distributions follow the explicit payload rules in `distribution-policy.json` (verified by `scripts/audit_distribution.py`). Historical research datasets, mission ephemeris/OPM files, catalog dumps, binary SPICE kernels, and private workflow overlays remain outside published PyPI distributions; frozen public baseline files (`b9c5de8`) stay intact solely for automated no-regression testing.

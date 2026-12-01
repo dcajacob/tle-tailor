@@ -1,61 +1,71 @@
-# Installation and platform support
+# Installation & Platform Support
 
-## PyPI prerelease
+TLE Tailor requires **CPython 3.12–3.14** and installs **`gmatpy==0.2.1`** as a regular dependency, so you get headless numerical GMAT propagation right out of the box — no manual GMAT build, plugin editing, or runtime path setup required.
 
-The supported 0.1.0rc1 target is standard **CPython 3.14 on Linux x86_64**. Create an isolated environment and install the explicitly pinned [prerelease](https://pypi.org/project/tle-tailor/0.1.0rc1/):
+## Installing with `uv` or `pip`
+
+=== "uv (recommended)"
+
+    From an unpacked checkout or cloned repo:
+
+    ```bash
+    # Core install (bundled gmatpy + finite-difference solver + CLI)
+    uv sync
+
+    # With optional extras (jax autodiff, spacetrack lookups, plots, or all)
+    uv sync --extra jax
+    uv sync --extra all
+
+    # Run commands directly without activating a virtualenv manually
+    uv run tle-tailor example
+    ```
+
+=== "pip (existing virtualenv)"
+
+    Create a virtual environment for TLE Tailor, then install from the source checkout (or a built wheel):
+
+    ```bash
+    # Core install
+    python -m pip install --only-binary=gmatpy .
+
+    # Include JAX autodiff, Space-Track lookup, and Matplotlib plotting
+    python -m pip install --only-binary=gmatpy '.[all]'
+
+    tle-tailor example
+    ```
+
+!!! note
+    `--only-binary=gmatpy` (already enforced in `pyproject.toml` for `uv`) prevents pip from attempting an accidental C++ build from source if used on an unsupported interpreter or OS.
+
+## Optional extras
+
+The core package keeps heavyweight optional dependencies out of the base install:
+
+| Extra | Packages installed | What it unlocks |
+| --- | --- | --- |
+| *(default)* | `gmatpy`, `numpy`, `scipy`, `sgp4`, `skyfield`, `pandas`, `pyarrow`, `astropy` | CLI, Python `fit_tle(..., method="fd")`, bundled `gmatpy`, Feather ephemeris fitting |
+| `jax` | `jax`, `jaxlib` | Analytical `method="jax"` autodiff Jacobians & persistent compilation cache |
+| `spacetrack` | `spacetrack`, `python-dotenv` | `tle-tailor spacetrack` catalog lookups and `tle-tailor-login` |
+| `plots` | `matplotlib` | Convergence and residual plotting in example scripts/notebooks |
+| `all` | All of the above | Complete toolkit |
+
+*(The legacy `[gmat]` extra remains as a no-op compatibility alias since `gmatpy` is now installed by default.)*
+
+## Platform & Python compatibility
+
+- **Tested target:** Linux x86_64 on standard CPython **3.12–3.14** (primary CI runs on CPython 3.14).
+- **Published `gmatpy 0.2.1` wheels:** Available on [PyPI](https://pypi.org/project/gmatpy/0.2.1/#files) for Linux x86_64/ARM64 and macOS 11+ (Intel/ARM64).
+- **Outside the supported matrix:** Windows, PyPy, free-threaded CPython builds, and Python versions outside 3.12–3.14.
+
+!!! warning "Avoid mixing GMAT installations in one process"
+    `gmatpy` bundles its own headless GMAT runtime. Do not load a separate local GMAT C++ Python API in the same Python process; use the subprocess-isolated [`gmat` backend](local_gmat.md) when you need an external GMAT installation.
+
+## Jupyter notebooks
+
+To run the maintained workflow notebooks locally:
 
 ```bash
-python3.14 -m venv .venv
-. .venv/bin/activate
-python -m pip install --only-binary=gmatpy tle-tailor==0.1.0rc1
-tle-tailor example --output deployment.tle
+uv run --extra all --group notebooks jupyter lab tle_tailor/examples/notebooks/maintained
 ```
 
-The exact version pin selects 0.1.0rc1 without relying on automatic prerelease selection. This remains a release candidate, with the [documented accuracy and forecasting limits](accuracy.md).
-
-## Tagged source with uv
-
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then download and unpack the [v0.1.0rc1 tagged source](https://github.com/dcajacob/tle-tailor/archive/refs/tags/v0.1.0rc1.zip) from the [GitHub prerelease](https://github.com/dcajacob/tle-tailor/releases/tag/v0.1.0rc1). Run commands from that source folder:
-
-```bash
-uv run tle-tailor example
-```
-
-uv uses a project environment and the declared Python version. There is no manual GMAT build, runtime download step, library-path editing or profile selection. gmatpy **0.2.1 is a normal dependency**, not a separate opt-in installation. The legacy `[gmat]` extra remains an equivalent compatibility alias.
-
-TLE Tailor currently requires standard CPython **>=3.14,<3.15**. It is tested locally on CPython 3.14/Linux x86_64. Published [gmatpy 0.2.1 files](https://pypi.org/project/gmatpy/0.2.1/#files) include CPython 3.14 wheels for Linux x86_64/ARM64 (manylinux glibc 2.24/2.28 tags) and macOS 11+ Intel/ARM64. A dependency wheel does not establish TLE Tailor qualification on every platform. Windows, PyPy, free-threaded CPython and other TLE Tailor Python versions are outside the current supported path. The uv configuration requires a gmatpy wheel rather than trying a native build on an unsupported platform.
-
-Initial dependency installation needs network access. Example runtime uses bundled/native snapshots and does not download mission data or log in online. Do not mix a separately installed GMAT Python binding with gmatpy in one interpreter.
-
-## GitHub prerelease wheel
-
-The supported 0.1.0rc1 target is standard **CPython 3.14 on Linux x86_64**. In a new project environment:
-
-```bash
-python3.14 -m venv .venv
-.venv/bin/python -m pip install --only-binary=gmatpy "https://github.com/dcajacob/tle-tailor/releases/download/v0.1.0rc1/tle_tailor-0.1.0rc1-py3-none-any.whl"
-.venv/bin/tle-tailor example
-```
-
-The matching wheel and source are also available from [GitHub Releases](https://github.com/dcajacob/tle-tailor/releases/tag/v0.1.0rc1). The `py3-none-any` TLE Tailor wheel still depends on native packages; its tag does not broaden the supported interpreter/platform combination. Source-based walkthroughs and notebooks require the matching tagged source folder.
-
-## Source install in an existing Python environment
-
-From the source folder, in an environment you created for this project:
-
-```bash
-python -m pip install --only-binary=gmatpy .
-tle-tailor example
-```
-
-Use the tagged 0.1.0rc1 source for this prerelease. To isolate a review or maintain another project environment, use a separate virtual environment rather than replacing that environment's dependencies.
-
-## Notebooks
-
-```bash
-uv run --group notebooks jupyter lab tle_tailor/examples/notebooks/maintained
-```
-
-Select the project Python kernel. These public companions invoke the maintained Python implementations in `examples/scripts`; they do not contain another solver. Original research notebooks are separate local studies with additional inputs/dependencies and are not automatically supported by installing the notebook group. See [examples](workflows.md).
-
-For an already configured external GMAT API, use the [advanced local GMAT guide](local_gmat.md). It is not needed for the default workflow.
+Select the project Python kernel when opening a notebook. For more details on script-backed vs. historical research notebooks, see [Scripts & notebooks](workflows.md).

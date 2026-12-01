@@ -395,6 +395,7 @@ def run_suite(args):
                     results = {}
                     for implementation in ["public", "candidate"]:
                         destination = output / f"{key}-{method}-{implementation}.json"
+                        destination.unlink(missing_ok=True)
                         command = [sys.executable, "-m", "tle_tailor.validation.accuracy", "--worker", str(payload),
                                    "--implementation", implementation, "--method", method,
                                    "--baseline-root", str(baseline), "--worker-output", str(destination)]

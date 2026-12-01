@@ -1,7 +1,8 @@
-# After the first release
+# After the 0.2.0 release
 
-These are unmeasured performance opportunities, not first-release gates. Preserve the fitting model, float64 precision, numerical tolerances and reported convergence/accuracy limits.
+These are remaining optimization and workflow opportunities; preserve float64 precision, numerical tolerances, and reported convergence/accuracy limits.
 
-- [ ] **Reuse unchanged Jacobians during damping retries.** Reuse residuals, Jacobians and normal equations only while the parameter vector and observations are unchanged; invalidate them after an accepted step. Acceptance: equivalent solver decisions, convergence and exported-TLE fit/hold-out errors on representative orbits, plus synchronized cold/warm whole-fit timings with iteration and evaluation counts.
-- [ ] **Batch observations and reduce Python dispatch/synchronization.** Evaluate independent epochs together and assess on-device reductions before considering a solver rewrite. Acceptance: validate epoch/frame and native-versus-JAX semantics first; preserve existing accuracy criteria and record representative sample counts, compile cost, steady-state median/range and end-to-end timing. Do not assume batching or a GPU improves small individual fits.
-- [ ] **Evaluate an optional persistent compilation cache for cold CLI starts.** Keep it opt-in and use a trusted local cache; do not enable it in this release. Acceptance: compare fresh-process empty-cache and cache-hit starts, retain compilation cost in the report, verify numerical equivalence and measure warm fits separately. Document cache invalidation, disk use and supported versions without storing mission inputs or credentials.
+- [x] **Reuse unchanged Jacobians during damping retries.** Implemented in `tle_tailor.fitting.solver.fit_tle`, keeping normal-equation/Jacobian evaluations constant across damped retries.
+- [x] **Batch observations with fixed-size compilation chunks.** Implemented in `tle_tailor.fitting.solver` (`_JAX_CHUNK_SIZE = 64` inside `jax.vmap` with hoisted `sgp4init`) so observation count changes do not recompile.
+- [x] **Support persistent JAX compilation caching.** Enabled in `tle_tailor.fitting.solver` (`TLE_TAILOR_JAX_CACHE_DIR`, `TLE_TAILOR_JAX_CACHE=0`, and `warmup_jax()`).
+- [ ] **Explore batched multi-satellite fitting and host-device reductions.** Evaluate independent arcs together once batching accuracy criteria and memory limits are established; do not assume GPU acceleration improves small single-satellite fits.

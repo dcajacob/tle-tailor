@@ -21,7 +21,6 @@ import uuid
 
 import nbformat
 from nbformat.sign import NotebookNotary
-from dotenv import dotenv_values
 from jupyter_client import AsyncKernelManager
 from jupyter_client.kernelspec import KernelSpecManager
 from jupyter_server.services.contents.filemanager import FileContentsManager
@@ -369,7 +368,11 @@ def main():
             parser.error(f"Not a project notebook: {path}")
     if not paths:
         parser.error("No maintained companions found; generate them before validation")
-    private = dotenv_values(ROOT / ".env", interpolate=False) if args.spacetrack else {}
+    if args.spacetrack:
+        from dotenv import dotenv_values
+        private = dotenv_values(ROOT / ".env", interpolate=False)
+    else:
+        private = {}
     secrets = {value for key in ("SPACETRACK_USER", "SPACETRACK_PWD")
                for value in (private.get(key), os.environ.get(key)) if value}
     args.output.mkdir(parents=True, exist_ok=True)

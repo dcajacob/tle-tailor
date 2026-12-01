@@ -394,7 +394,7 @@ def test_archive_audit_rejects_local_private_overlay_payload(tmp_path, kind):
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     if kind == "wheel":
         archive = tmp_path / "private-leak.whl"
-        info = "tle_tailor-0.1.0rc1.dist-info"
+        info = f"tle_tailor-{project['version']}.dist-info"
         with zipfile.ZipFile(archive, "w") as wheel:
             wheel.writestr(private_path, payload)
             wheel.writestr(info + "/METADATA", "Metadata-Version: 2.4\nName: tle-tailor\nVersion: " + project["version"] + "\n")

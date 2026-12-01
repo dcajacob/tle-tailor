@@ -196,6 +196,7 @@ def main(argv=None):
             records = {}
             for implementation in ["public", "candidate"]:
                 destination = output / f"{case}-{method}-{implementation}.json"
+                destination.unlink(missing_ok=True)
                 command = [sys.executable, "-m", "tle_tailor.validation.accuracy_coe", "--worker", case,
                            "--method", method, "--implementation", implementation, "--worker-output", str(destination)]
                 with (output / f"{case}-{method}-{implementation}.log").open("w") as stream:

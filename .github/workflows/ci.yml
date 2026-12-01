@@ -33,19 +33,19 @@ jobs:
       - name: Set up pinned uv and standard Python
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          version: '0.8.23'
+          version: '0.13.7'
           python-version: '3.14'
       - name: Install locked development and bundled-GMAT dependencies
-        run: uv sync --locked --group dev --group notebooks
+        run: uv sync --locked --extra all --group dev --group notebooks
       - name: Audit source before building local artifacts
-        run: uv run --locked --offline --group dev --group notebooks python scripts/audit_distribution.py --source-only --json output/ci/source-policy.json
+        run: uv run --locked --offline --extra all --group dev --group notebooks python scripts/audit_distribution.py --source-only --json output/ci/source-policy.json
       - name: Build private candidate artifacts
         run: uv build --sdist --wheel --out-dir output/ci/dist
       - name: Execute deployment and seven workflow companions in fresh kernels
         id: notebooks
         continue-on-error: true
         run: >-
-          uv run --locked --offline --group dev --group notebooks python scripts/validate_notebooks.py
+          uv run --locked --offline --extra all --group dev --group notebooks python scripts/validate_notebooks.py
           --workers 2 --timeout 300 --startup-timeout 30 --overall-timeout 360
           --output output/ci/notebooks
       - name: Run focused offline tests, parity and mandatory accuracy matrix
@@ -56,7 +56,7 @@ jobs:
           sdist_files=(output/ci/dist/*.tar.gz)
           test "${#wheel_files[@]}" -eq 1
           test "${#sdist_files[@]}" -eq 1
-          uv run --locked --offline --group dev --group notebooks python scripts/release_check.py \
+          uv run --locked --offline --extra all --group dev --group notebooks python scripts/release_check.py \
             --engineering-only --output output/ci/checks \
             --notebook-execution-report output/ci/notebooks/summary.json \
             --notebook-command-status "${{ steps.notebooks.outcome }}" \
@@ -73,3 +73,64 @@ jobs:
             output/ci/notebooks/summary.json
           if-no-files-found: warn
           retention-days: 14
+
+  minimal-install:
+    name: Minimal install (no optional extras)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      UV_NO_ENV_FILE: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up pinned uv and standard Python
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: '0.13.7'
+          python-version: '3.14'
+      - name: Install base dependencies only (with dev pytest)
+        run: uv sync --locked --group dev
+      - name: Verify wildcard import and base CLI workflows without extras
+        run: |
+          uv run --locked --offline --group dev python -c "from tle_tailor.propagation import *; import tle_tailor"
+          uv run --locked --offline --group dev tle-tailor example --epoch 2026-11-30T00:00:00Z
+          uv run --locked --offline --group dev tle-tailor validate-roundtrip
+      - name: Run core tests without optional extras
+        run: >-
+          uv run --locked --offline --group dev pytest -q
+          tle_tailor/tests/test_cli.py
+          tle_tailor/tests/test_first_use.py
+          tle_tailor/tests/test_propagator_api.py
+          tle_tailor/tests/test_gmatpy_propagation.py
+          tle_tailor/tests/test_local_gmat_propagation.py
+          tle_tailor/tests/test_sgp4_xp.py
+          tle_tailor/tests/test_modified_itc.py
+          tle_tailor/tests/test_fixed_bstar_long_arc.py
+          tle_tailor/tests/test_coordinate_epochs.py
+          tle_tailor/tests/test_solver_v2.py
+
+  docs-strict:
+    name: Documentation build (mkdocs --strict)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      UV_NO_ENV_FILE: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up pinned uv and standard Python
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: '0.13.7'
+          python-version: '3.14'
+      - name: Build strict MkDocs site in isolated docs environment
+        run: |
+          uv venv .docs-venv --python 3.14
+          uv pip install --python .docs-venv/bin/python -r docs/requirements.txt
+          .docs-venv/bin/mkdocs build --strict --site-dir /tmp/site

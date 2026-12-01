@@ -2,6 +2,8 @@
 
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, is_dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
 import json
 import math
 import os
@@ -16,19 +18,35 @@ import numpy as np
 from .api import CartesianState, Ephemeris, TLEOrbit, time_grid
 
 
+_GMAT_MJD_EPOCH = datetime(1941, 1, 5, 12, tzinfo=timezone.utc)
+
+
+def _gmat_utc_mjd(dt: datetime) -> str:
+    """Format an aware UTC datetime as GMAT UTCModJulian using exact 86,400 s/day."""
+    delta = dt.astimezone(timezone.utc) - _GMAT_MJD_EPOCH
+    seconds = (
+        Decimal(delta.days) * Decimal(86400)
+        + Decimal(delta.seconds)
+        + Decimal(delta.microseconds) / Decimal(1_000_000)
+    )
+    return format(float(seconds / Decimal(86400)), ".17g")
+
+
 _FORCES = dict(gravity_model="EGM96", degree=8, order=None, sun=True, moon=True,
                jupiter=False, srp=True, drag=False, f107=150.0, f107a=150.0, kp=3.0)
 _SPACECRAFT = dict(mass_kg=1000.0, drag_area_m2=1.0, srp_area_m2=1.0, cd=2.2, cr=1.8)
 
 
 def _positive(value, name, *, zero=False):
-    try:
-        valid = not isinstance(value, bool) and math.isfinite(value) and (value >= 0 if zero else value > 0)
-    except TypeError:
-        valid = False
-    if not valid:
+    if isinstance(value, (bool, np.bool_)):
         raise ValueError(f"{name} must be finite and {'nonnegative' if zero else 'positive'}")
-    return float(value)
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be finite and {'nonnegative' if zero else 'positive'}") from exc
+    if not math.isfinite(numeric) or not (numeric >= 0 if zero else numeric > 0):
+        raise ValueError(f"{name} must be finite and {'nonnegative' if zero else 'positive'}")
+    return numeric
 
 
 def _settings(value, defaults, name):
@@ -67,6 +85,10 @@ class LocalGmatPropagator:
     timeout_s: float = 300.0
 
     def __post_init__(self):
+        for attr in ("api_path", "python_executable"):
+            val = getattr(self, attr)
+            if val is not None and not isinstance(val, (str, os.PathLike)):
+                raise TypeError(f"{attr} must be a path or None")
         forces = _settings(self.forces, _FORCES, "force")
         if forces["gravity_model"] not in ("EGM96", "JGM3"):
             raise ValueError("gravity_model must be EGM96 or JGM3")
@@ -75,13 +97,17 @@ class LocalGmatPropagator:
             forces["order"] = forces["degree"]
         for name in ("degree", "order"):
             value = forces[name]
-            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= limit:
+            if (isinstance(value, (bool, np.bool_))
+                    or not isinstance(value, (int, np.integer))
+                    or not 0 <= int(value) <= limit):
                 raise ValueError(f"{name} must be an integer between 0 and {limit}")
+            forces[name] = int(value)
         if forces["order"] > forces["degree"]:
             raise ValueError("order cannot exceed degree")
         for name in ("sun", "moon", "jupiter", "srp", "drag"):
-            if not isinstance(forces[name], bool):
+            if not isinstance(forces[name], (bool, np.bool_)):
                 raise ValueError(f"{name} must be a bool")
+            forces[name] = bool(forces[name])
         for name in ("f107", "f107a"):
             forces[name] = _positive(forces[name], name)
         forces["kp"] = _positive(forces["kp"], "kp", zero=True)
@@ -100,8 +126,7 @@ class LocalGmatPropagator:
     def propagate(self, initial, times):
         from astropy.coordinates import GCRS, ITRS, TEME
         from astropy.time import Time, TimeDelta
-        from astropy.utils import iers
-        from .gmatpy import _FRAME_LOCK, _coordinate, _six_state
+        from .gmatpy import _coordinate, _offline_iers, _six_state
 
         if isinstance(initial, TLEOrbit):
             initial = initial.to_cartesian()
@@ -113,7 +138,7 @@ class LocalGmatPropagator:
 
         # No native GMAT import takes place in the caller, including when a
         # standalone gmatpy engine is already loaded in this interpreter.
-        with _FRAME_LOCK, iers.conf.set_temp("auto_download", False):
+        with _offline_iers():
             epoch = Time(initial.epoch)
             obstimes = epoch + TimeDelta(offsets, format="sec")
             state = np.asarray(initial.state)
@@ -122,10 +147,9 @@ class LocalGmatPropagator:
                 source = TEME if native_frame == "TEME" else ITRS
                 state = _six_state(_coordinate(state, source, epoch).transform_to(GCRS(obstime=epoch)))
                 native_frame = "EarthICRF"
-            # GMAT ModJulian uses JD - 2430000.0. Subtract the large origin
-            # from jd1 first, preserving the fractional epoch as in the bridge.
-            utc_mjd = format(float((epoch.utc.jd1 - 2430000.0) + epoch.utc.jd2), ".17g")
-            sample_mjd = [format(float((t.utc.jd1 - 2430000.0) + t.utc.jd2), ".17g") for t in obstimes]
+        # GMAT UTCModJulian uses exact 86,400 s/day relative to 1941-01-05T12:00:00Z.
+        utc_mjd = _gmat_utc_mjd(initial.epoch)
+        sample_mjd = [_gmat_utc_mjd(ts.to_pydatetime()) for ts in timestamps]
         request = dict(state=state.tolist(), frame=native_frame, utc_mjd=utc_mjd,
                        sample_utc_mjd=sample_mjd, times=offsets.tolist(),
                        forces=dict(self.forces), spacecraft=dict(self.spacecraft),
@@ -141,17 +165,25 @@ class LocalGmatPropagator:
         if returned_times.shape != offsets.shape or not np.array_equal(returned_times, offsets):
             raise RuntimeError("Local GMAT returned unexpected sample times")
         states = np.empty((len(offsets), 2, 3))
-        with _FRAME_LOCK, iers.conf.set_temp("auto_download", False):
+        with _offline_iers():
             for index, (values, time) in enumerate(zip(states_icrf, obstimes)):
                 teme = _coordinate(values, GCRS, time).transform_to(TEME(obstime=time))
                 states[index] = _six_state(teme).reshape(2, 3)
         return Ephemeris(timestamps, states, "gmat")
 
     def _run_worker(self, request):
-        api_path = self.api_path or os.environ.get("GMAT_API_PATH")
-        if not api_path:
-            from tle_tailor.config import gmat_api_path
-            api_path = gmat_api_path
+        if self.api_path is not None:
+            api_path = self.api_path
+        else:
+            api_path = os.environ.get("GMAT_API_PATH")
+            if not api_path or not api_path.strip():
+                from tle_tailor.config import gmat_api_path
+                api_path = gmat_api_path
+        if not api_path or not str(api_path).strip():
+            raise ImportError(
+                "No local GMAT API path is configured. Set GMAT_API_PATH or pass "
+                "api_path to the local GMAT API directory; see docs/local_gmat.md."
+            )
         api_path = Path(api_path).expanduser().resolve()
         if api_path.name == "load_gmat.py":
             api_path = api_path.parent
@@ -160,12 +192,18 @@ class LocalGmatPropagator:
                 f"Cannot find configured load_gmat.py in {api_path}. Set GMAT_API_PATH "
                 "or pass api_path to the local GMAT API directory; see docs/local_gmat.md."
             )
-        executable = str(self.python_executable or os.environ.get("GMAT_PYTHON") or sys.executable)
+        executable = os.fspath(
+            self.python_executable
+            if self.python_executable is not None
+            else (os.environ.get("GMAT_PYTHON") or sys.executable)
+        )
         executable = os.path.expanduser(executable)
+        if not executable.strip():
+            raise ValueError("python_executable cannot be empty")
         if os.path.dirname(executable):
-            # Resolve caller-relative interpreter paths before changing the
-            # worker's cwd to its private temporary directory.
-            executable = str(Path(executable).resolve())
+            # Make caller-relative interpreter paths absolute without dereferencing
+            # virtualenv Python symlinks, before changing the worker's cwd.
+            executable = os.path.abspath(executable)
         worker = Path(__file__).with_name("_local_gmat_worker.py")
         with TemporaryDirectory(prefix="tle-tailor-local-gmat-") as directory:
             directory = Path(directory)

@@ -196,8 +196,22 @@ def audit(root, wheel=None, sdist=None):
 
     def payload_check(label, payload, metadata_names):
         errors = []
+        sdist_orig_toml = label == 'sdist' and 'pyproject.toml.orig' in payload
         for name, data in payload.items():
             if name in metadata_names:
+                continue
+            if sdist_orig_toml and name == 'pyproject.toml.orig':
+                if data != (root / 'pyproject.toml').read_bytes():
+                    errors.append({'path': name, 'reason': 'artifact bytes differ from reviewed source'})
+                continue
+            if sdist_orig_toml and name == 'pyproject.toml':
+                try:
+                    parsed = tomllib.loads(data.decode('utf-8'))
+                except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+                    errors.append({'path': name, 'reason': 'artifact TOML is invalid'})
+                else:
+                    if parsed != tomllib.loads((root / 'pyproject.toml').read_bytes().decode('utf-8')):
+                        errors.append({'path': name, 'reason': 'artifact TOML differs from reviewed source'})
                 continue
             allowed = runtime(name) if label == 'wheel' else source_allowed(name)
             if not safe(name) or excluded(name) or not allowed:

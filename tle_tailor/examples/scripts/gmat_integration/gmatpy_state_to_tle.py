@@ -26,6 +26,16 @@ def positive_seconds(value):
     return seconds
 
 
+def sample_offsets(duration, cadence):
+    """Generate strictly increasing nonnegative sample offsets ending at exact ``duration``."""
+    import numpy as np
+
+    n_steps = int(math.floor(duration / cadence))
+    offsets = np.arange(n_steps + 1, dtype=float) * cadence
+    offsets = offsets[offsets < duration - 1e-12 * max(1.0, duration)]
+    return np.append(offsets, float(duration))
+
+
 def local_gmat_options(api_path=None, python_executable=None):
     """Resolve explicit local-GMAT options, falling back to environment values."""
     options = {}
@@ -79,58 +89,63 @@ def main(argv=None):
         parser.error("--gmat-api-path and --gmat-python require --propagator gmat")
 
     import numpy as np
-    from sgp4.exporter import export_tle
+    from tle_tailor.fitting import FitError, solver
     from tle_tailor.propagation import CartesianState, TLEOrbit, get_propagator, propagate
     if args.propagator == "sgp4" and args.input_kind != "tle":
         parser.error("the SGP4 backend requires --input-kind tle")
 
-    # Include the initial state and the requested endpoint, even when duration
-    # is not an integer multiple of cadence.
-    times = np.append(np.arange(0.0, args.duration, args.cadence), args.duration)
-    if len(times) < 8:
-        parser.error("choose duration and cadence that provide at least 8 samples")
+    try:
+        # Include the initial state and the requested endpoint, even when duration
+        # is not an integer multiple of cadence.
+        times = sample_offsets(args.duration, args.cadence)
+        if len(times) < 8:
+            raise ValueError("choose duration and cadence that provide at least 8 samples")
 
-    epoch = datetime(2020, 1, 1, tzinfo=timezone.utc)
-    state = [7000.0, 0.0, 0.0, 0.0, 5.3, 5.3]
-    initial = CartesianState(state, epoch, frame="EarthMJ2000Eq")
-    if args.input_kind == "tle":
-        initial = TLEOrbit.from_lines(
-            '1 40019U 14033K   21064.48089419  .00000027  00000-0  13123-4 0  9994',
-            '2 40019  97.7274 245.3630 0083155 314.3836  45.0579 14.67086574359033',
+        epoch = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        state = [7000.0, 0.0, 0.0, 0.0, 5.3, 5.3]
+        initial = CartesianState(state, epoch, frame="EarthMJ2000Eq")
+        if args.input_kind == "tle":
+            initial = TLEOrbit.from_lines(
+                '1 40019U 14033K   21064.48089419  .00000027  00000-0  13123-4 0  9994',
+                '2 40019  97.7274 245.3630 0083155 314.3836  45.0579 14.67086574359033',
+            )
+        backend_options = local_gmat_options(args.gmat_api_path, args.gmat_python) if args.propagator == "gmat" else {}
+        samples = propagate(initial, times, propagator=get_propagator(args.propagator, **backend_options))
+        timestamps = samples.timestamps
+
+        result = solver.fit_tle(
+            samples,
+            method=args.method,
+            epoch_obs=0,
+            lamda=1.0,
+            max_iter=35,
+            rms_epsilon=0.002,
         )
-    backend_options = local_gmat_options(args.gmat_api_path, args.gmat_python) if args.propagator == "gmat" else {}
-    samples = propagate(initial, times, propagator=get_propagator(args.propagator, **backend_options))
-    timestamps, ephemeris = samples.timestamps, samples.states
+        line1, line2 = result.tle_lines
 
-    if args.method == "fd":
-        from tle_tailor.fitting.tlefit_equinoctial_eph_fd import (
-            test_tle_fit_normalized_equinoctial as fit_tle,
+        print(f"Propagator: {samples.backend}; samples: {len(timestamps)} in TEME (km, km/s)")
+        details = []
+        if result.fallback_reason:
+            details.append(f"fallback from {result.method}: {result.fallback_reason}")
+        suffix = f" ({'; '.join(details)})" if details else ""
+        print(
+            f"Fit method: {result.effective_method}{suffix}; iterations: {result.iterations}/35; "
+            f"weighted sigma: {result.weighted_sigma:.6g}"
         )
-    else:
-        from tle_tailor.fitting.tlefit_equinoctial_eph_jax import (
-            test_tle_fit_normalized_equinoctial as fit_tle,
-        )
-
-    # The existing fitters accept arrays of timezone-aware Python datetimes.
-    fit_times, ephemeris = samples.as_fitter_inputs()
-    result = fit_tle(
-        fit_times, ephemeris, epoch_obs=0, lamda=1.0,
-        max_iter=35, rms_epsilon=0.002, debug=False,
-    )
-    iterations, satellite, _, weighted_sigma = result[:4]
-    position_rms_km, velocity_rms_km_s = state_rms(
-        satellite, timestamps, ephemeris
-    )
-    line1, line2 = export_tle(satellite.model)
-
-    print(f"Propagator: {samples.backend}; samples: {len(timestamps)} in TEME (km, km/s)")
-    print(f"Fit method: {args.method}; iterations: {iterations} (limit: 35)")
-    print(f"Legacy weighted sigma: {weighted_sigma:.6g}")
-    print(f"Position RMS vector error: {position_rms_km:.6g} km")
-    print(f"Velocity RMS vector error: {velocity_rms_km_s:.6g} km/s")
-    print("Synthetic example TLE:")
-    print(line1)
-    print(line2)
+        if not result.converged:
+            print(
+                f"Solver did not meet stopping criteria ({result.termination}): "
+                "inspect the residuals before using this TLE."
+            )
+        print(f"Position RMS vector error: {result.position_rms_km:.6g} km")
+        print(f"Velocity RMS vector error: {result.velocity_rms_km_s:.6g} km/s")
+        print(f"Exported TLE position RMS: {result.exported_position_rms_km:.6g} km")
+        print(f"Exported TLE velocity RMS: {result.exported_velocity_rms_km_s:.6g} km/s")
+        print("Synthetic example TLE:")
+        print(line1)
+        print(line2)
+    except (ValueError, OSError, ImportError, RuntimeError, FitError, np.linalg.LinAlgError) as error:
+        parser.exit(1, f"Example failed: {error}\n")
     return 0
 
 

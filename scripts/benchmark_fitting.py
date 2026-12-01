@@ -297,6 +297,7 @@ def main(argv=None):
     for case in args.cases:
         for method in (("jax",) if args.diagnose else ("fd", "jax")):
             destination = args.output / f"{case}-{method}.json"
+            destination.unlink(missing_ok=True)
             command = [sys.executable, str(Path(__file__).absolute()), "--worker", "--case", case,
                        "--method", method, "--repetitions", str(args.repetitions), "--output", str(destination.absolute())]
             if args.diagnose:

@@ -17,7 +17,15 @@ class CartesianState:
 
     def __post_init__(self):
         from .gmatpy import _utc_epoch
-        values = np.asarray(tuple(self.state), dtype=float)
+        if isinstance(self.state, (str, bytes)):
+            raise ValueError("state must contain six finite components and a nonzero position")
+        raw = tuple(self.state)
+        if any(isinstance(v, (bool, np.bool_, str, bytes)) for v in raw):
+            raise ValueError("state must contain six finite components and a nonzero position")
+        try:
+            values = np.asarray(raw, dtype=float)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("state must contain six finite components and a nonzero position") from exc
         if values.shape != (6,) or not np.isfinite(values).all() or np.linalg.norm(values[:3]) == 0:
             raise ValueError("state must contain six finite components and a nonzero position")
         if self.frame not in ("TEME", "ITRS", "EarthMJ2000Eq", "EarthICRF"):
@@ -27,7 +35,13 @@ class CartesianState:
 
     @classmethod
     def from_vectors(cls, position, velocity, epoch, *, frame="TEME"):
-        return cls(tuple(position) + tuple(velocity), epoch, frame)
+        if isinstance(position, (str, bytes)) or isinstance(velocity, (str, bytes)):
+            raise ValueError("position and velocity must each contain three finite components")
+        pos = tuple(position)
+        vel = tuple(velocity)
+        if len(pos) != 3 or len(vel) != 3:
+            raise ValueError("position and velocity must each contain three finite components")
+        return cls(pos + vel, epoch, frame)
 
 
 @dataclass(frozen=True)
@@ -42,6 +56,7 @@ class TLEOrbit:
 
     satellite: object
     epoch: object = None
+    lines: tuple[str, str] | None = None
 
     def __post_init__(self):
         from sgp4.conveniences import sat_epoch_datetime
@@ -50,25 +65,49 @@ class TLEOrbit:
             raise TypeError("satellite must be an SGP4 Satrec or a Skyfield EarthSatellite")
         epoch = sat_epoch_datetime(self.model) if self.epoch is None else self.epoch
         object.__setattr__(self, "epoch", _utc_epoch(epoch))
+        if self.lines is not None:
+            object.__setattr__(self, "lines", tuple(self.lines))
 
     @property
     def model(self):
         return getattr(self.satellite, "model", self.satellite)
 
+    @property
+    def ephtype(self) -> int:
+        return int(getattr(self.model, "ephtype", 0))
+
     @classmethod
     def from_lines(cls, line1, line2, *, epoch=None):
         from sgp4.api import Satrec
-        if (not isinstance(line1, str) or not isinstance(line2, str)
-                or len(line1.rstrip()) < 69 or len(line2.rstrip()) < 69
-                or not line1.startswith("1 ") or not line2.startswith("2 ")
-                or line1[2:7] != line2[2:7]):
+        if not isinstance(line1, str) or not isinstance(line2, str):
             raise ValueError("TLE must contain matching, complete line 1 and line 2 records")
+        if "\n" in line1 or "\r" in line1 or "\n" in line2 or "\r" in line2:
+            raise ValueError("TLE lines must be single lines without embedded newlines")
+        l1, l2 = line1.rstrip(), line2.rstrip()
+        if (len(l1) != 69 or len(l2) != 69
+                or not l1.startswith("1 ") or not l2.startswith("2 ")
+                or l1[2:7] != l2[2:7]):
+            raise ValueError("TLE must contain matching, complete line 1 and line 2 records")
+        for line in (l1, l2):
+            if not line[-1].isdigit():
+                raise ValueError("TLE line checksum is missing or invalid")
+            checksum = sum(int(c) if c.isdigit() else int(c == "-") for c in line[:-1]) % 10
+            if checksum != int(line[-1]):
+                raise ValueError("TLE line checksum verification failed")
         try:
-            return cls(Satrec.twoline2rv(line1, line2), epoch)
+            sat = Satrec.twoline2rv(l1, l2)
         except (ValueError, OverflowError) as exc:
             raise ValueError("Invalid TLE orbital elements or epoch") from exc
+        if sat.error and getattr(sat, "ephtype", 0) != 4:
+            raise ValueError("Invalid TLE orbital elements or epoch")
+        return cls(sat, epoch, lines=(l1, l2))
 
     def to_cartesian(self):
+        if self.ephtype == 4:
+            raise ValueError(
+                "SGP4-XP (ephemeris type 4) TLEs cannot use standard SGP4 to_cartesian(); "
+                "use propagate(orbit, [0.0], propagator='sgp4-xp')"
+            )
         from .backends import sgp4_state
         return CartesianState(sgp4_state(self.model, self.epoch), self.epoch, "TEME")
 
@@ -87,7 +126,19 @@ class Ephemeris:
             raise ValueError("backend must be a nonempty library name")
         if self.frame != "TEME":
             raise ValueError("Ephemeris must contain TEME states for the TLE fitters")
-        timestamps = pd.DatetimeIndex(self.timestamps)
+        from datetime import datetime as _datetime
+        try:
+            timestamps = pd.DatetimeIndex(self.timestamps)
+        except (TypeError, ValueError):
+            items = list(self.timestamps)
+            if not all(isinstance(t, _datetime) and t.tzinfo is not None and t.utcoffset() is not None for t in items):
+                raise ValueError("timestamps must be finite timezone-aware UTC times") from None
+            timestamps = pd.DatetimeIndex(items, utc=True)
+        if not isinstance(timestamps, pd.DatetimeIndex):
+            items = list(timestamps)
+            if not all(isinstance(t, _datetime) and t.tzinfo is not None and t.utcoffset() is not None for t in items):
+                raise ValueError("timestamps must be finite timezone-aware UTC times")
+            timestamps = pd.DatetimeIndex(items, utc=True)
         if timestamps.tz is None or timestamps.hasnans:
             raise ValueError("timestamps must be finite timezone-aware UTC times")
         timestamps = timestamps.tz_convert("UTC")
@@ -141,7 +192,7 @@ def register_propagator(name, factory, *, replace=False):
 
 def available_propagators():
     """Names that can be selected; library availability is checked on use."""
-    return tuple(sorted({"sgp4", "gmatpy", "gmat", *_FACTORIES}))
+    return tuple(sorted({"sgp4", "sgp4-xp", "gmatpy", "gmat", *_FACTORIES}))
 
 
 def get_propagator(name="gmatpy", **options) -> Propagator:
@@ -152,6 +203,9 @@ def get_propagator(name="gmatpy", **options) -> Propagator:
         from .backends import GmatpyPropagator, Sgp4Propagator
         if name == "sgp4":
             backend = Sgp4Propagator(**options)
+        elif name == "sgp4-xp":
+            from .sgp4_xp import Sgp4XpPropagator
+            backend = Sgp4XpPropagator(**options)
         elif name == "gmatpy":
             backend = GmatpyPropagator(**options)
         elif name == "gmat":
@@ -170,6 +224,8 @@ def propagate(initial, times, *, propagator="gmatpy") -> Ephemeris:
     The fitted TLE forward model remains SGP4 regardless of this source backend.
     Select ``sgp4`` explicitly for TLE round-trip validation.
     """
+    if not hasattr(initial, "epoch"):
+        raise TypeError("initial must be a CartesianState or TLEOrbit")
     backend = get_propagator(propagator) if isinstance(propagator, str) else propagator
     if not isinstance(backend, Propagator):
         raise TypeError("propagator must implement propagate(initial, times)")
@@ -185,24 +241,33 @@ def propagate(initial, times, *, propagator="gmatpy") -> Ephemeris:
 def time_grid(epoch, times):
     """Validate the common SI-seconds contract without changing global IERS settings."""
     from astropy.time import Time, TimeDelta
-    from astropy.utils import iers
     from datetime import timezone
-    from .gmatpy import _FRAME_LOCK, _utc_epoch
+    from .gmatpy import _offline_iers, _utc_epoch
     epoch = _utc_epoch(epoch)
-    offsets = np.asarray(tuple(times), dtype=float)
+    if isinstance(times, (str, bytes)):
+        raise ValueError("times must contain finite nonnegative elapsed seconds")
+    raw_times = tuple(times)
+    if any(isinstance(v, (bool, np.bool_, str, bytes)) for v in raw_times):
+        raise ValueError("times must contain finite nonnegative elapsed seconds")
+    try:
+        offsets = np.asarray(raw_times, dtype=float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("times must contain finite nonnegative elapsed seconds") from exc
     if offsets.ndim != 1 or not np.isfinite(offsets).all() or np.any(offsets < 0):
         raise ValueError("times must contain finite nonnegative elapsed seconds")
     if np.any(np.diff(offsets) < 0):
         raise ValueError("times must be nondecreasing elapsed seconds")
     if not offsets.size:
         return offsets, pd.DatetimeIndex([], tz="UTC")
-    with _FRAME_LOCK, iers.conf.set_temp("auto_download", False):
+    with _offline_iers():
         try:
             timestamps = (Time(epoch) + TimeDelta(offsets, format="sec")).to_datetime(
                 timezone=timezone.utc, leap_second_strict="raise",
             )
         except ValueError as exc:
-            raise ValueError("times include a UTC leap second, which the fitters cannot represent") from exc
+            if "leap" in str(exc).lower():
+                raise ValueError("times include a UTC leap second, which the fitters cannot represent") from exc
+            raise ValueError(f"invalid sample times: {exc}") from exc
     if any(abs((timestamp - epoch).total_seconds() - offset) > 0.5
            for timestamp, offset in zip(timestamps, offsets)):
         raise ValueError("times cross a UTC leap second; split the trajectory at the leap second")

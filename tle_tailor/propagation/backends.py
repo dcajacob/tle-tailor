@@ -28,6 +28,11 @@ class Sgp4Propagator:
     def propagate(self, initial, times):
         if not isinstance(initial, TLEOrbit):
             raise TypeError("SGP4 requires a TLEOrbit; Cartesian states cannot be converted directly to SGP4 mean elements")
+        if getattr(initial.model, "ephtype", 0) == 4:
+            raise ValueError(
+                "SGP4-XP (ephemeris type 4) TLEs cannot be propagated with standard SGP4; "
+                "use propagator='sgp4-xp'"
+            )
         offsets, timestamps = time_grid(initial.epoch, times)
         states = np.asarray([sgp4_state(initial.model, epoch) for epoch in timestamps.to_pydatetime()])
         return Ephemeris(timestamps, states.reshape(len(offsets), 2, 3), "sgp4")

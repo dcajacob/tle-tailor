@@ -75,7 +75,7 @@ def sample_ephemeris():
 def sample_times():
     """Sample times for testing."""
     import pandas as pd
-    return pd.date_range('2023-01-01', periods=10, freq='H')
+    return pd.date_range('2023-01-01', periods=10, freq='h')
 
 
 # Pytest configuration

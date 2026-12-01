@@ -1,6 +1,6 @@
-# Validation results
+# Validation Results
 
-Updated **26 October 2026**. These are measured reference-agreement results, not a general promise of orbit accuracy. [Download the complete numeric receipt](assets/validation-results.json) for full-precision and exported-TLE position/velocity RMS, maximum errors, RTN components, protocols, timings and provenance hashes. Tables round values for readability; acceptance checks use the original unrounded numbers.
+Measured regression and catalogue comparisons covering both the v2 solver (`tle_tailor.fit_tle`) and the legacy `b9c5de8`-derived equinoctial and classical-element fitters. Every number below comes from independent post-export SGP4 checks against the [complete numeric receipt](assets/validation-results.json) (tables round values for readability; pass/fail gates compare unrounded full-precision metrics).
 
 ## Which Vallado test set?
 
@@ -34,7 +34,7 @@ Each fit uses **61 samples from 0 through one mean period P**. The **31 disjoint
 | 28129 FD | converged | 3 | 0.2912 |
 | 28129 JAX | converged | 4 | 5.687 |
 
-**JAX case 08195 did not converge.** It reached the 35-iteration limit with the solution flag false. Its last-iterate errors are retained below; small physical residuals do not turn that flag into a pass. One matching run of frozen public revision `b9c5de8` also reached 35 iterations, with identical termination diagnostics and every full-precision/exported metric. That contextualizes the behavior as inherited in this protocol; it does not waive convergence or qualify the remaining cases.
+**JAX case 08195 did not converge.** `sgp4_jax` implements near-Earth SGP4 only (no SDP4 deep-space model) and evaluates deep-space orbits with near-Earth SGP4 equations, reaching the 35-iteration limit on Molniya case 08195 while keeping `converged=False`. One matching run of frozen public revision `b9c5de8` also reached 35 iterations, with identical termination diagnostics and every full-precision/exported metric. That contextualizes the behavior as inherited in the legacy `tlefit_equinoctial_*` modules measured above; it does not waive convergence or qualify the remaining cases. By contrast, `tle_tailor.fitting.solver.fit_tle` guards regimes outside the near-Earth `sgp4_jax` domain (`period >= 225 min`, `hp < 220 km`, low eccentricity, near-equatorial inclination, AFSPC mode, or non-finite derivatives) with automatic central finite-difference fallback as well as dynamic `epoch_obs` support.
 
 ### Exported and reparsed TLE errors
 
@@ -140,3 +140,43 @@ python scripts/coe_accuracy_comparison.py --output artifacts/coe-accuracy
 The downloadable receipt preserves the exact case epochs, intervals, options, metrics, versions and SHA256 identifiers for the measured reports: `appendix-c-subset-report.json`, its single public-context receipt, `accuracy-report.json`, `coe-accuracy-report.json`, `mission-regression-report.json` and the fixed-B* control receipts. These identify retained local measurements without embedding machine paths or redistributing original observations/catalogues. The fixture hash and Appendix C normalization proof are included. The numbers were transcribed from those receipts without rerunning the earlier campaigns.
 
 For mathematical conventions and method limits, see [theory](theory.md), [ephemerides](ephemerides.md) and [accuracy](accuracy.md). The separate historical native-engine comparison remains deferred; this page introduces no native investigation or changed acceptance threshold.
+
+## v2 solver (`tle_tailor.fit_tle`) verification
+
+Measured **30 November 2026** using `tle_tailor.fitting.solver.fit_tle` (`epoch_obs=0`, `lamda=1.0`, `max_iter=35`, `rms_epsilon=0.002`, `initial_bstar=1e-6` on SGP4/WGS72 references) across the Appendix C subset, full `TWOLINE.TXT` catalogue, and 20-case authored matrix:
+
+### Appendix C 4-case subset (61 fit / 31 holdout samples)
+
+All eight runs converged (`8 / 8`), with deep-space cases (`08195`, `24208`, `28129`) automatically falling back from `jax` to `fd` on `period >= 225 min`:
+
+| Case / method | Effective method | Converged / iters | Exported fit / holdout pos RMS (m) | Exported fit / holdout vel RMS (m/s) |
+| --- | --- | --- | --- | --- |
+| 06251 / FD | `fd` | converged / 8 | 0 / 0 | 0 / 0 |
+| 06251 / JAX | `jax` | converged / 8 | 0 / 0 | 0 / 0 |
+| 08195 / FD | `fd` | converged / 5 | 0.206 / 0.530 | 7.37e-05 / 3.98e-05 |
+| 08195 / JAX | `fd` (fallback) | converged / 5 | 0.206 / 0.530 | 7.37e-05 / 3.98e-05 |
+| 24208 / FD | `fd` | converged / 5 | 1.48e-06 / 5.25e-06 | 1.06e-10 / 3.80e-10 |
+| 24208 / JAX | `fd` (fallback) | converged / 5 | 1.48e-06 / 5.25e-06 | 1.06e-10 / 3.80e-10 |
+| 28129 / FD | `fd` | converged / 5 | 5.79e-06 / 2.06e-05 | 8.26e-10 / 2.96e-09 |
+| 28129 / JAX | `fd` (fallback) | converged / 5 | 5.79e-06 / 2.06e-05 | 8.26e-10 / 2.96e-09 |
+
+### Full `TWOLINE.TXT` 67-entry screen
+
+Of the 67 raw record pairs in the retained `TWOLINE.TXT` catalogue (sampled at 40 points over `min(P, 86,400 s)`): `26` raw records fail strict `TLEOrbit.from_lines` parsing (short/truncated Appendix C lines or invalid checksum on `11416`) and `1` valid record (`28872`) decays during reference propagation (SGP4 error `6`). Across the remaining **40** strictly valid, propagatable orbits, both `method="fd"` and `method="jax"` (default `lamda=1e-3`, `regularization="marquardt"`) converged on **39 / 40** cases with **0.0 m** median exported position RMS (**38 / 40** below `50 m`; `28626` converged with `90.89 m` RMS, and `23333` failed SGP4 propagation error `3`).
+
+### 20-case authored matrix (`solver.fit_tle`)
+
+All **20 / 20** authored comparisons (`leo`, `sso`, `gps`, `geo`, `heo` × `sgp4`/`gmatpy` × `fd`/`jax`) converged cleanly, with identical exported fit/hold-out position RMS between FD and JAX on every pair:
+
+| Case | Reference | Method -> effective | Iters | Exported fit pos RMS (m) | Exported holdout pos RMS (m) |
+| --- | --- | --- | ---: | ---: | ---: |
+| LEO | sgp4 | `fd`/`jax` -> `fd`/`jax` | 8 | 0.00262 | 0.00572 |
+| LEO | gmatpy | `fd`/`jax` -> `fd`/`jax` | 5 | 159.3 | 953.9 |
+| SSO | sgp4 | `fd`/`jax` -> `fd`/`jax` | 9 | 0.0131 | 0.0286 |
+| SSO | gmatpy | `fd`/`jax` -> `fd`/`jax` | 7 | 130.5 | 528.7 |
+| GPS | sgp4 | `fd`/`jax` -> `fd`/`fd` | 5 | 0.131 | 0.285 |
+| GPS | gmatpy | `fd`/`jax` -> `fd`/`fd` | 5 | 43.0 | 90.9 |
+| GEO | sgp4 | `fd`/`jax` -> `fd`/`fd` | 5 | 0.381 | 0.829 |
+| GEO | gmatpy | `fd`/`jax` -> `fd`/`fd` | 5 | 953.5 | 1708 |
+| HEO | sgp4 | `fd`/`jax` -> `fd`/`fd` | 11 | 0.239 | 0.483 |
+| HEO | gmatpy | `fd`/`jax` -> `fd`/`fd` | 5 | 3413 | 3474 |

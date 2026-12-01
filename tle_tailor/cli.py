@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import json
+import math
 import re
 import sys
 
@@ -15,6 +15,41 @@ def _norad_id(value):
     if not value.isascii() or not value.isdecimal() or int(value) < 1:
         raise argparse.ArgumentTypeError("must be a positive NORAD catalog number")
     return int(value)
+
+
+def _satnum(value):
+    parsed = _norad_id(value)
+    if parsed > 339999:
+        raise argparse.ArgumentTypeError("must be between 1 and 339999")
+    return parsed
+
+
+def _finite_bstar(value):
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a finite number") from exc
+    if not math.isfinite(parsed) or not (-1.0 <= parsed <= 1.0):
+        raise argparse.ArgumentTypeError("must be finite and in [-1, 1]")
+    return parsed
+
+
+def _intldesg(value):
+    if (
+        not value
+        or len(value) > 8
+        or not value.isascii()
+        or any(ch.isspace() or ord(ch) < 33 or ord(ch) > 126 for ch in value)
+    ):
+        raise argparse.ArgumentTypeError("must be 1 to 8 printable non-whitespace ASCII characters")
+    return value
+
+
+def _add_fit_options(subparser):
+    subparser.add_argument("--fixed-bstar", type=_finite_bstar, default=None, help="hold B* fixed instead of solving")
+    subparser.add_argument("--epoch-obs", type=int, default=None, help="observation index for fitted TLE epoch (default: 0)")
+    subparser.add_argument("--satnum", type=_satnum, default=None, help="NORAD catalog number 1..339999 (default: 99999)")
+    subparser.add_argument("--intldesg", type=_intldesg, default=None, help="international designator (default: 1800100)")
 
 
 def _parser():
@@ -37,6 +72,7 @@ def _parser():
     example.add_argument("--duration", type=float, help="reference arc in seconds (default: 12000)")
     example.add_argument("--cadence", type=float, help="sample spacing in seconds (default: 120)")
     example.add_argument("--method", choices=("fd", "jax"), default="fd", help="fitting derivative method")
+    _add_fit_options(example)
     example.add_argument("--output", help="optional new TLE file; existing files are not overwritten")
 
     ephemeris = commands.add_parser(
@@ -47,6 +83,7 @@ def _parser():
     ephemeris.add_argument("file", metavar="FILE", help="existing Feather ephemeris")
     ephemeris.add_argument("--frame", choices=("TEME", "ITRS"), required=True, help="input state frame")
     ephemeris.add_argument("--method", choices=("fd", "jax"), default="fd")
+    _add_fit_options(ephemeris)
     ephemeris.add_argument("--output", help="optional new TLE file; existing files are not overwritten")
 
     reference = commands.add_parser(
@@ -70,7 +107,11 @@ def _parser():
 
 def _forward_option(arguments, name, value):
     if value is not None:
-        arguments.extend((name, str(value)))
+        text = str(value)
+        if text.startswith("-") and name not in ("--epoch-obs", "--fixed-bstar"):
+            arguments.append(f"{name}={text}")
+        else:
+            arguments.extend((name, text))
 
 
 def _run_workflow(args):
@@ -83,11 +124,23 @@ def _run_workflow(args):
             arguments.extend(str(value) for value in args.elements)
         _forward_option(arguments, "--duration", args.duration)
         _forward_option(arguments, "--cadence", args.cadence)
+        _forward_option(arguments, "--fixed-bstar", args.fixed_bstar)
+        _forward_option(arguments, "--epoch-obs", args.epoch_obs)
+        _forward_option(arguments, "--satnum", args.satnum)
+        _forward_option(arguments, "--intldesg", args.intldesg)
         _forward_option(arguments, "--output", args.output)
     elif args.command == "fit-ephemeris":
         module = f"{_SCRIPTS}.ephemeris_to_tle"
-        arguments = [args.file, "--frame", args.frame, "--method", args.method]
+        arguments = ["--frame", args.frame, "--method", args.method]
+        _forward_option(arguments, "--fixed-bstar", args.fixed_bstar)
+        _forward_option(arguments, "--epoch-obs", args.epoch_obs)
+        _forward_option(arguments, "--satnum", args.satnum)
+        _forward_option(arguments, "--intldesg", args.intldesg)
         _forward_option(arguments, "--output", args.output)
+        if args.file.startswith("-"):
+            arguments.extend(("--", args.file))
+        else:
+            arguments = [args.file, *arguments]
     else:
         module = f"{_SCRIPTS}.gmat_integration.gmatpy_state_to_tle"
         arguments = ["--propagator", "sgp4", "--input-kind", "tle", "--method", args.method]
@@ -117,47 +170,18 @@ def _tle_lines(response, norad_id):
     return lines
 
 
-def _spacetrack_error_message(error):
-    """Classify API failures without exposing exception/request/response contents."""
-    from tle_tailor.spacetrack_auth import SpaceTrackCredentialsError
-    if isinstance(error, SpaceTrackCredentialsError):
-        return ("Space-Track credentials could not be obtained. Use an interactive terminal "
-                "or check the explicitly configured credential source.")
-    try:
-        import httpx2
-        from spacetrack.base import AuthenticationError
-    except ImportError:
-        return "Could not retrieve a TLE from the Space-Track API."
-    if isinstance(error, AuthenticationError):
-        return "Space-Track rejected the API sign-in."
-    if isinstance(error, httpx2.HTTPStatusError):
-        status = error.response.status_code
-        if status == 429:
-            return "Space-Track API rate limit reached (HTTP 429). Wait before retrying."
-        if status >= 500:
-            return f"Space-Track API service error (HTTP {status}). Try again later."
-        login = error.request.url.path.rstrip('/').endswith('/ajaxauth/login')
-        stage = "sign-in request" if login else "query"
-        return f"Space-Track API {stage} failed (HTTP {status})."
-    if isinstance(error, httpx2.TimeoutException):
-        return "Space-Track API request timed out. Check connectivity before retrying."
-    if isinstance(error, httpx2.RequestError):
-        return "Space-Track API transport failed. Check network or proxy settings."
-    if isinstance(error, json.JSONDecodeError):
-        return "Space-Track returned an unexpected API response."
-    if isinstance(error, OSError):
-        return "Space-Track client failed during local input/output."
-    return "Could not retrieve a TLE from the Space-Track API."
-
-
 def _spacetrack(args):
     from tle_tailor import spacetrack_auth
     try:
         client = (spacetrack_auth.get_spacetrack_client(prompt=False) if args.non_interactive
                   else spacetrack_auth.prompt_spacetrack_client())
         response = client.gp(norad_cat_id=args.norad_id, orderby="EPOCH desc", limit=1, format="tle")
-    except Exception as error:
-        print(_spacetrack_error_message(error), file=sys.stderr)
+    except ImportError:
+        print("Space-Track support requires the optional 'spacetrack' extra "
+              "(install with: pip install 'tle-tailor[spacetrack]').", file=sys.stderr)
+        return 1
+    except Exception:
+        print("Could not retrieve a TLE. Check credentials and the Space-Track connection.", file=sys.stderr)
         return 1
     try:
         lines = _tle_lines(response, args.norad_id)

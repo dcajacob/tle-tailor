@@ -50,7 +50,7 @@ def simulate(end, cadence, seed):
     position = CartesianRepresentation(truth.states[:, 0].T * u.km)
     velocity = CartesianDifferential(truth.states[:, 1].T * u.km / u.s)
     source = TEME(position.with_differentials(velocity), obstime=times)
-    with iers.conf.set_temp("auto_download", False):
+    with iers.conf.set_temp("auto_download", False), iers.conf.set_temp("auto_max_age", None):
         fixed = source.transform_to(ITRS(obstime=times))
     states = np.stack((fixed.cartesian.xyz.to_value(u.km).T,
                        fixed.velocity.d_xyz.to_value(u.km / u.s).T), axis=1)

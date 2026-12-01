@@ -70,7 +70,7 @@ def test_historical_source_references_follow_relocated_layout():
             text = source_text(cell)
             assert "tle_tailor.notebooks." not in text, path
             assert "tle_tailor/notebooks" not in text, path
-            assert "/home/dan/GIT/tle-tailor/tle_tailor/" not in text, path
+            assert not re.search(r"/(?:home|Users)/[^/\s]+/.*tle_tailor/", text), path
             if cell["cell_type"] == "markdown":
                 for target in re.findall(r"\]\(([^)]+)\)", text):
                     if "/docs/" in target and not re.match(r"https?://", target):

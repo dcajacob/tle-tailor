@@ -95,8 +95,7 @@ def solution_residuals(t, ephemeris, solve_sat):
         # Obs - Nom
         jd, jdf = jday_datetime(t[offset_idx])
         res = np.array(ephemeris[offset_idx]) - np.array(solve_sat.model.sgp4(jd, jdf)[1:])
-        b = np.concatenate((res[0], res[1]))
-        bs.append(np.linalg.norm(b.T @ b))
+        bs.append(np.linalg.norm(res[0]))
         
     return np.array(bs)
 
@@ -124,22 +123,8 @@ def plot_convergence(sigmas, bs, show_plots=True):
     if show_plots:
         plt.show()
 
-def plot_residuals(t, ephemeris, solve_sat, show_plots=True):
-    """Plot residuals between ephemeris and fitted TLE"""
-    def solution_residuals(t, ephemeris, solve_sat):
-        """Calculate residuals between ephemeris and fitted TLE"""
-        bs = []
-        offset_idxs = range(len(t))
-        
-        for offset_idx in offset_idxs:
-            # Obs - Nom
-            jd, jdf = jday_datetime(t[offset_idx])
-            res = np.array(ephemeris[offset_idx]) - np.array(solve_sat.model.sgp4(jd, jdf)[1:])
-            b = np.concatenate((res[0], res[1]))
-            bs.append(np.linalg.norm(b.T @ b))
-            
-        return np.array(bs)
-    
+def plot_residuals(t_is, t_os, eph_is, eph_os, solve_sat, last_obs, tt, show_plots=True):
+    """Plot residuals for in-sample and out-of-sample data"""
     plt.figure(figsize=(12, 5))
     
     # Linear scale

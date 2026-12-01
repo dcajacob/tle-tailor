@@ -1,15 +1,63 @@
 site_name: TLE Tailor
 site_url: !ENV [READTHEDOCS_CANONICAL_URL, 'https://tle-tailor.readthedocs.io/en/latest/']
-site_description: Fit SGP4 TLEs to predicted trajectories and supplied ephemerides
+site_description: Fit SGP4 Two-Line Element sets (TLEs) to deployment predictions and supplied ephemerides
+repo_url: https://github.com/dcajacob/tle-tailor
+repo_name: dcajacob/tle-tailor
 docs_dir: docs
 strict: true
+
 theme:
-  name: readthedocs
-  highlightjs: false
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: amber
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: amber
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.arithmatex:
+      generic: true
+
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js
+
 plugins:
   - search
+
 hooks:
   - docs/_site.py
+
 validation:
   nav:
     omitted_files: warn
@@ -20,29 +68,34 @@ validation:
     absolute_links: warn
     unrecognized_links: warn
     anchors: warn
+
 nav:
   - Home: index.md
-  - Quickstart: quickstart.md
-  - Installation: installation.md
+  - Get Started:
+      - Quickstart: quickstart.md
+      - Installation: installation.md
+  - User Guide:
+      - Deployment predictions: deployment.md
+      - GPS & supplied ephemerides: ephemerides.md
+      - Interpreting accuracy & limits: accuracy.md
+      - Space-Track lookups: spacetrack.md
+      - Scripts & notebooks: workflows.md
   - Walkthroughs:
-      - Deployment prediction: walkthrough-deployment.md
-      - GPS ephemeris: walkthrough-gps.md
-      - NovAtel EDIE logs: walkthrough-edie.md
-  - Inputs and examples:
-      - Deployment inputs: deployment.md
-      - Supplied ephemerides: ephemerides.md
-      - Scripts and notebooks: workflows.md
-      - Optional Space-Track: spacetrack.md
+      - Pre-launch deployment to TLE: walkthrough-deployment.md
+      - GPS ephemeris to TLE: walkthrough-gps.md
+      - NovAtel EDIE receiver logs: walkthrough-edie.md
   - Reference:
-      - Propagation API and frames: propagators.md
-      - GMAT Py models and data: gmatpy.md
-      - Advanced external GMAT: local_gmat.md
-      - Theory and validation method: theory.md
-  - Results and limits:
-      - Measured validation results: validation-results.md
-      - Cold and warm fitting performance: performance.md
-      - Accuracy and forecasting limits: accuracy.md
-      - Support: support.md
-  - Project:
-      - Changes: release-notes.md
-      - Redistribution and notices: redistribution.md
+      - Python API: api.md
+      - CLI reference: cli.md
+      - Propagators & frames: propagators.md
+      - Bundled GMAT (gmatpy): gmatpy.md
+      - External local GMAT: local_gmat.md
+      - SGP4-XP (Type 4): sgp4-xp.md
+      - Theory & solver internals: theory.md
+      - Mathematical specification: math-spec.md
+  - Validation:
+      - Validation results: validation-results.md
+      - Performance benchmarks: performance.md
+      - Support & platform matrix: support.md
+      - Release notes: release-notes.md
+      - Licensing & notices: redistribution.md
