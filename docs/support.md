@@ -1,6 +1,6 @@
 # Supported inputs and limits
 
-The current tested target is standard CPython 3.14 on Linux x86_64 with published gmatpy 0.2.1. Other dependency wheel platforms do not automatically inherit TLE Tailor qualification. See [installation](installation.md).
+The current tested target is standard CPython 3.12–3.14 (locally verified on CPython 3.14/Linux x86_64) with published gmatpy 0.2.1. Other dependency wheel platforms do not automatically inherit TLE Tailor qualification. Optional capabilities (`[jax]`, `[spacetrack]`, `[plots]`, or `[all]`) require installing the corresponding extra. See [installation](installation.md).
 
 | Workflow | Required inputs |
 | --- | --- |

@@ -31,7 +31,7 @@ times, states = samples.as_fitter_inputs()
 
 These are example force/spacecraft assumptions, not a universal CubeSat model. `forces`/`spacecraft` dictionaries are passed as gmatpy configuration, and the native model rejects unsupported values. [Deployment elements](deployment.md) shows the explicit Keplerian conversion. [gmatpy](gmatpy.md) explains default forces and scientific-data coverage.
 
-For an SGP4 fit, pass `times` and `states` to `tle_tailor.fitting.tlefit_equinoctial_eph_fd.test_tle_fit_normalized_equinoctial`, or the corresponding JAX function. Their historical return tuple is retained. The [complete script](../tle_tailor/examples/scripts/deployment.py) and shared [reporting helper](../tle_tailor/examples/scripts/_fitting.py) demonstrate the existing controls, exported TLE and physical error measurements without copying solver code into a notebook.
+For an SGP4 fit in Python, call `tle_tailor.fit_tle(samples, method="fd")` (backed by `tle_tailor.fitting.solver.fit_tle`). The legacy `tle_tailor.fitting.tlefit_equinoctial_eph_fd.test_tle_fit_normalized_equinoctial(times, states)` and its JAX counterpart retain their historical tuple interface. The [complete script](../tle_tailor/examples/scripts/deployment.py) and shared [reporting helper](../tle_tailor/examples/scripts/_fitting.py) demonstrate the existing controls, exported TLE and physical error measurements without copying solver code into a notebook.
 
 ## Frames, time and samples
 

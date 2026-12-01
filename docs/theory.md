@@ -8,7 +8,9 @@ The reference trajectory and the fitted forward model play different roles:
 2. For a supplied ephemeris, those observations are used directly.
 3. In both cases, SGP4 evaluates trial TLEs during fitting.
 
-Finite differences and JAX automatic differentiation supply derivatives to the existing damped least-squares workflow. Time scale, frame, units, epoch selection, sample spacing and fit interval must agree before residuals are meaningful. The methods follow David Vallado and Paul Crawford's [SGP4 Orbit Determination](https://celestrak.org/publications/AIAA/2008-6770/AIAA-2008-6770.pdf), the reference already attributed by this project.
+Finite differences and JAX automatic differentiation supply derivatives to the damped Levenberg-Marquardt least-squares workflow (`tle_tailor.fitting.solver.fit_tle` and the legacy `tlefit_*` modules). Time scale, frame, units, epoch selection, sample spacing and fit interval must agree before residuals are meaningful. The methods follow David Vallado and Paul Crawford's [SGP4 Orbit Determination](https://celestrak.org/publications/AIAA/2008-6770/AIAA-2008-6770.pdf), the reference already attributed by this project.
+
+The JAX autodiff forward model (`sgp4_jax`) implements near-Earth SGP4 only (no SDP4 deep-space perturbations) and assumes non-singular equinoctial/Keplerian conversions. In `fit_tle(..., method="jax")`, dynamic `epoch_obs` offsets are supported by hoisting `sgp4init` outside `jax.vmap` over fixed 64-sample chunks (avoiding shape recompilations across arbitrary observation counts), persistent on-disk JAX compilation caching is enabled by default (`TLE_TAILOR_JAX_CACHE_DIR` overrides the location and `TLE_TAILOR_JAX_CACHE=0` disables it), and `warmup_jax()` pre-compiles the JAX kernel for batch/worker reuse. Regimes outside the `sgp4_jax` domain (deep-space `period >= 225 min`, low-perigee `< 220 km`, very low eccentricity `<= 1e-4`, or near-equatorial singular derivatives) automatically fall back to central finite differences unless `allow_fd_fallback=False`. `fit_tle` solves via column-equilibrated SVD Levenberg-Marquardt (`regularization="marquardt"` default, `"identity"` optional) with trust-region damping updates, Jacobian reuse across damping retries, numerical-floor convergence detection, sign-preserving `limit_dx`, and exact midnight `jdsatepoch` handling.
 
 ## SGP4 round-trip check
 
@@ -21,8 +23,6 @@ This takes an inline TLE, samples it with SGP4, and fits an SGP4 TLE to those sa
 ## Physical errors
 
 For observations r_i and fitted states rhat_i, position RMS vector error is `sqrt(mean(sum((r_i - rhat_i)**2)))`; velocity RMS is analogous. This differs from coordinate-wise RMS and from a weighted solver sigma. Maximum vector error and radial/transverse/normal components reveal behavior a single RMS can hide. Evaluate the exported/reparsed TLE because its finite field precision is part of the usable product.
-
-## Comparative validation method
 
 ## What is compared
 

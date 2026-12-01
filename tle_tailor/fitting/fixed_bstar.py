@@ -10,26 +10,19 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-from sgp4.api import Satrec, WGS72, SGP4_ERRORS
+from sgp4.api import Satrec, WGS72
 from sgp4.conveniences import jday_datetime, sat_epoch_datetime
 from sgp4.ext import rv2coe
 from sgp4.model import wgs72
 from skyfield.api import EarthSatellite, load
 
-from tle_tailor.core.common import coe2eqn, eqn2coe, finite_diff
-
-
-class FitError(RuntimeError):
-    """The observations or trial orbit cannot support the fixed-BSTAR fit."""
-
-
-def propagated_state(model, offset):
-    error, position, velocity = model.sgp4_tsince(float(offset))
-    state = np.asarray((position, velocity), dtype=float)
-    if error or not np.isfinite(state).all():
-        raise FitError(f"SGP4 cannot propagate this orbit at {offset:.3f} min "
-                       f"(error {error}: {SGP4_ERRORS.get(error, 'nonfinite state')})")
-    return state
+from tle_tailor.fitting.solver import (
+    FitError,
+    _MIN_FD_DELTA,
+    _osculating_eqn_from_state,
+    eqn2coe,
+    propagated_state,
+)
 
 
 @dataclass
@@ -71,25 +64,33 @@ def fit_fixed_bstar(timestamps, ephemeris, *, bstar, central_diff=True,
     imply those criteria were met. Inspect ``converged`` and state errors.
     The selected observation supplies both the initial state and fitted epoch.
     """
-    times = pd.DatetimeIndex(timestamps)[::obs_stride]
+    times = pd.DatetimeIndex(timestamps)
+    if times.tz is None or times.hasnans:
+        raise ValueError("observation timestamps must be finite timezone-aware UTC")
+    times = times.tz_convert("UTC")[::obs_stride]
     states = np.asarray(ephemeris, dtype=float)[::obs_stride]
     if last_obs:
         times, states = times[:last_obs], states[:last_obs]
-    if len(times) < 8 or states.shape != (len(times), 2, 3) or not np.isfinite(states).all():
+    if (len(times) < 8 or states.shape != (len(times), 2, 3)
+            or not np.isfinite(states).all()
+            or np.any(np.linalg.norm(states[:, 0], axis=1) == 0.0)):
         raise ValueError("fixed-BSTAR fitting requires at least eight finite TEME six-states")
-    if times.hasnans or not times.is_monotonic_increasing:
+    if not times.is_monotonic_increasing:
         raise ValueError("observation timestamps must be finite and nondecreasing")
     if not np.isfinite(bstar) or not np.isfinite(lamda) or lamda < 0:
         raise ValueError("B* must be finite and damping must be finite and nonnegative")
     if max_iter < 1 or not np.isfinite(rms_epsilon) or rms_epsilon <= 0:
         raise ValueError("max_iter and rms_epsilon must be positive")
+    if isinstance(epoch_obs, bool) or not isinstance(epoch_obs, int) or not (-len(times) <= epoch_obs < len(times)):
+        raise ValueError("epoch_obs must index an available observation")
     epoch_obs %= len(times)
     epoch = times[epoch_obs].to_pydatetime()
+    if not (1957 <= epoch.year <= 2056):
+        raise ValueError("TLE epoch year must be between 1957 and 2056")
     offsets = np.asarray((times - times[epoch_obs]).total_seconds()) / 60.0
     selected = np.delete(np.arange(len(times)), epoch_obs)
-    osculating = rv2coe(*states[epoch_obs], wgs72.mu)
-    elements = np.asarray((*coe2eqn(*osculating[1:6], osculating[7]), bstar))
-    # rv2coe: p, a, e, i, node, argp, true anomaly, mean anomaly, ...
+    initial_eqn, _ = _osculating_eqn_from_state(*states[epoch_obs])
+    elements = np.asarray((*initial_eqn, bstar), dtype=float)
     variances = np.asarray(variances, dtype=float)
     if variances.shape != (6,) or not np.isfinite(variances).all() or np.any(variances <= 0):
         raise ValueError("six positive observation standard deviations are required")
@@ -109,9 +110,10 @@ def fit_fixed_bstar(timestamps, ephemeris, *, bstar, central_diff=True,
         if not 0 <= ecc < 1 or not np.isfinite((a, ecc, incl, node, argp, mean)).all():
             raise FitError("trial orbit must be finite and elliptic")
         model = Satrec()
-        model.sgp4init(WGS72, 'i', satnum, round(jd + fraction - 2433281.5, 8),
+        model.sgp4init(WGS72, 'i', satnum, round((float(jd) - 2433281.5) + float(fraction), 8),
                        float(bstar), 0.0, 0.0, ecc, argp, incl, mean,
                        np.sqrt(wgs72.mu / a**3) * 60, node)
+        model.jdsatepoch = jd
         model.jdsatepochF = fraction
         return model
 
@@ -129,13 +131,15 @@ def fit_fixed_bstar(timestamps, ephemeris, *, bstar, central_diff=True,
     model, residuals, cost = evaluate(elements)
     before = residuals[epoch_obs].copy()
     sigmas, steps, history, dampings = [], [], [], []
+    accepted_covariance = np.full((6, 6), np.nan, dtype=float)
+    last_jacobian = np.full((6, 6), np.nan, dtype=float)
     converged = False
     termination = "iteration limit"
     for iteration in range(max_iter):
         jacobian = np.empty((len(selected), 6, 6))
-        nominal = sample(model)[selected].reshape(-1, 6)
+        nominal = sample(model)[selected].reshape(-1, 6) if not central_diff else None
         for column in range(6):
-            delta, _ = finite_diff(elements[column], percent_chg=0.001)
+            delta = max(abs(float(elements[column])) * 0.001, float(_MIN_FD_DELTA[column]))
             perturbation = np.zeros(7)
             perturbation[column] = delta / 2 if central_diff else delta
             plus = sample(model_for(elements + perturbation))[selected].reshape(-1, 6)
@@ -145,9 +149,10 @@ def fit_fixed_bstar(timestamps, ephemeris, *, bstar, central_diff=True,
             jacobian[:, :, column] = (plus - minus) * scale / normalized_delta
         matrix = np.einsum('nij,i,nik->jk', jacobian, scaled_weight, jacobian)
         rhs = np.einsum('nij,i,ni->j', jacobian, scaled_weight, residuals[selected] * scale)
+        accepted_step = None
         for retry in range(12):
-            covariance = np.linalg.pinv(matrix + lamda * np.eye(6), hermitian=True)
-            step = np.append(covariance @ rhs, 0.0)
+            trial_cov = np.linalg.pinv(matrix + lamda * np.eye(6), hermitian=True)
+            step = np.append(trial_cov @ rhs, 0.0)
             step[0] *= wgs72.radiusearthkm
             trial = elements + step
             try:
@@ -155,15 +160,17 @@ def fit_fixed_bstar(timestamps, ephemeris, *, bstar, central_diff=True,
             except FitError:
                 trial_cost = np.inf
             if np.isfinite(trial_cost) and trial_cost <= cost:
+                accepted_step = (trial, trial_model, trial_residuals, trial_cost, step, trial_cov)
                 break
             lamda = max(lamda * 10, 1e-3)
-        else:
+        if accepted_step is None:
             # Keep the last accepted physical orbit. A real measured arc with
             # fixed drag need not meet an arbitrarily small weighted-RMS target.
             # Report that outcome instead of accepting a worsening/invalid step.
             termination = "no improving trial after 12 damping attempts"
             break
-        elements, model, residuals, cost = trial, trial_model, trial_residuals, trial_cost
+        elements, model, residuals, cost, step, accepted_covariance = accepted_step
+        last_jacobian = jacobian[-1]
         sigma = np.sqrt(cost / (sigma_components * len(selected)))
         sigmas.append(float(sigma))
         steps.append(step.copy())
@@ -181,12 +188,13 @@ def fit_fixed_bstar(timestamps, ephemeris, *, bstar, central_diff=True,
             break
     if not sigmas:
         sigmas.append(float(np.sqrt(cost / (sigma_components * len(selected)))))
-    covariance[0, :] *= wgs72.radiusearthkm
-    covariance[:, 0] *= wgs72.radiusearthkm
+    if np.isfinite(accepted_covariance).all():
+        accepted_covariance[0, :] *= wgs72.radiusearthkm
+        accepted_covariance[:, 0] *= wgs72.radiusearthkm
     satellite = EarthSatellite.from_satrec(model, ts)
     return FixedBstarFit(satellite, elements, sigmas, steps, history, dampings,
                         before, residuals[epoch_obs].copy(), residuals[-1].copy(),
-                        covariance, jacobian[-1], converged, termination)
+                        accepted_covariance, last_jacobian, converged, termination)
 
 
 def fit_fixed_bstar_satellite(satellite, *, central_diff=True, lamda=1e-3,

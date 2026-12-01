@@ -1,4 +1,6 @@
 .venv/
+.vscode/
+.mypy_cache/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -43,5 +45,12 @@ tle_tailor/examples/notebooks/maintained/gmat_integration/gmat_opm_prop_2018_jax
 tle_tailor/examples/notebooks/maintained/gmat_integration/gmat_opm_prop.ipynb
 tle_tailor/examples/notebooks/maintained/gmat_integration/gmat_opm_prop_jax.ipynb
 
-# Preserve historical developer notes locally; the public backlog is TODO.md.
+# Preserve historical developer notes and scratch/media files locally; the public backlog is TODO.md.
 /TODO.txt
+docs/assets/tle-tailor-mascot*
+tle_tailor/README_gmat_opm_script.md
+tle_tailor/GMAT API SETUP.md
+tle_tailor/run_tests.py
+tle_tailor/test_imports.py
+tle_tailor/utils/
+wheels/README.md

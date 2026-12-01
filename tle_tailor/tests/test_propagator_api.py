@@ -37,7 +37,7 @@ STATE = [7000.0, 120.0, -80.0, -0.2, 7.4, 1.0]
 
 @pytest.fixture(autouse=True)
 def offline_earth_orientation():
-    with iers.conf.set_temp("auto_download", False):
+    with iers.conf.set_temp("auto_download", False), iers.conf.set_temp("auto_max_age", None):
         yield
 
 

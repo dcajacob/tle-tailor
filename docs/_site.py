@@ -51,11 +51,8 @@ PUBLIC_NOTEBOOKS = (
     "tle_tailor/examples/notebooks/maintained/icesat_examples/tlefit_eqn_gps_jax_icesat.ipynb",
 )
 PREVIEW_BANNER = (
-    "> **Release candidate:** Install [0.1.0rc1 from PyPI]"
-    "(https://pypi.org/project/tle-tailor/0.1.0rc1/) with the explicit "
-    "`tle-tailor==0.1.0rc1` pin for these commands. "
-    "The supported target is standard CPython 3.14 on Linux x86_64. "
-    "Public `main` remains the historical source; use the prerelease or its matching tag.\n\n"
+    "> **Upcoming release preview:** Commands on this site require the unreleased "
+    "**0.2.0 source**. Public `main` and PyPI do not provide these unreleased APIs.\n\n"
 )
 _ORIGINS: dict[str, str] = {}
 _DESTINATIONS: dict[str, str] = {}

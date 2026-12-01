@@ -31,7 +31,15 @@ def _convert(gmat, converter, time_converter, utc_mjd, state, source, target):
     return _copy_vector(result)
 
 
+def _check(result, action):
+    if result is False:
+        raise RuntimeError(f"Local GMAT failed to {action}")
+
+
 def run(request):
+    frame = request.get("frame")
+    if frame not in ("EarthMJ2000Eq", "EarthICRF"):
+        raise ValueError(f"Unsupported local GMAT worker frame: {frame!r}")
     sys.path.insert(0, request["api_path"])
     loader = importlib.import_module("load_gmat")
     gmat = getattr(loader, "gmat", None)
@@ -41,70 +49,74 @@ def run(request):
     # native objects between conversion and stepping the integrator.
     mj2000 = gmat.Construct("CoordinateSystem", "TleTailorMJ2000", "Earth", "MJ2000Eq")
     icrf = gmat.Construct("CoordinateSystem", "TleTailorICRF", "Earth", "ICRF")
-    gmat.Initialize()
+    _check(gmat.Initialize(), "initialize coordinate systems")
     converter = gmat.CoordinateConverter()
     time_converter = gmat.TimeSystemConverter.Instance()
     state = request["state"]
-    if request["frame"] == "EarthICRF":
+    if frame == "EarthICRF":
         state = _convert(gmat, converter, time_converter, request["utc_mjd"], state, icrf, mj2000)
 
     sat = gmat.Construct("Spacecraft", "TleTailorSat")
-    sat.SetField("DateFormat", "UTCModJulian")
-    sat.SetField("Epoch", request["utc_mjd"])
-    sat.SetField("CoordinateSystem", "EarthMJ2000Eq")
-    sat.SetField("DisplayStateType", "Cartesian")
+    _check(sat.SetField("DateFormat", "UTCModJulian"), "configure spacecraft DateFormat")
+    _check(sat.SetField("Epoch", request["utc_mjd"]), "configure spacecraft Epoch")
+    _check(sat.SetField("CoordinateSystem", "EarthMJ2000Eq"), "configure spacecraft CoordinateSystem")
+    _check(sat.SetField("DisplayStateType", "Cartesian"), "configure spacecraft DisplayStateType")
     for field, value in zip(("X", "Y", "Z", "VX", "VY", "VZ"), state):
-        sat.SetField(field, value)
+        _check(sat.SetField(field, value), f"configure spacecraft {field}")
     for field, key in (("DryMass", "mass_kg"), ("Cd", "cd"), ("Cr", "cr"),
                        ("DragArea", "drag_area_m2"), ("SRPArea", "srp_area_m2")):
-        sat.SetField(field, request["spacecraft"][key])
+        _check(sat.SetField(field, request["spacecraft"][key]), f"configure spacecraft {field}")
     forces = request["forces"]
     model = gmat.Construct("ForceModel", "TleTailorForces")
-    model.SetField("CentralBody", "Earth")
+    _check(model.SetField("CentralBody", "Earth"), "configure ForceModel CentralBody")
     if forces["degree"] == 0 and not forces["drag"]:
         gravity = gmat.Construct("PointMassForce", "TleTailorEarth")
     else:
         gravity = gmat.Construct("GravityField", "TleTailorEarth")
-        gravity.SetField("PotentialFile", forces["gravity_model"] + ".cof")
-        gravity.SetField("Degree", forces["degree"])
-        gravity.SetField("Order", forces["order"])
-    gravity.SetField("BodyName", "Earth")
-    model.AddForce(gravity)
+        _check(gravity.SetField("PotentialFile", forces["gravity_model"] + ".cof"), "configure PotentialFile")
+        _check(gravity.SetField("Degree", forces["degree"]), "configure gravity Degree")
+        _check(gravity.SetField("Order", forces["order"]), "configure gravity Order")
+    _check(gravity.SetField("BodyName", "Earth"), "configure gravity BodyName")
+    _check(model.AddForce(gravity), "attach Earth gravity force")
     for key, body in (("sun", "Sun"), ("moon", "Luna"), ("jupiter", "Jupiter")):
         if forces[key]:
             force = gmat.Construct("PointMassForce", "TleTailor" + body)
-            force.SetField("BodyName", body)
-            model.AddForce(force)
+            _check(force.SetField("BodyName", body), f"configure {body} BodyName")
+            _check(model.AddForce(force), f"attach {body} force")
     if forces["srp"]:
-        model.AddForce(gmat.Construct("SolarRadiationPressure", "TleTailorSRP"))
+        _check(model.AddForce(gmat.Construct("SolarRadiationPressure", "TleTailorSRP")), "attach SRP force")
     if forces["drag"]:
         drag = gmat.Construct("DragForce", "TleTailorDrag")
-        drag.SetField("AtmosphereModel", "JacchiaRoberts")
+        _check(drag.SetField("AtmosphereModel", "JacchiaRoberts"), "configure drag AtmosphereModel")
         atmosphere = gmat.JacchiaRobertsAtmosphere("TleTailorAtmosphere")
-        if not drag.SetReference(atmosphere):
+        if drag.SetReference(atmosphere) is False:
             raise RuntimeError("Local GMAT could not attach the Jacchia-Roberts atmosphere")
         atmosphere.thisown = False
-        drag.SetField("HistoricWeatherSource", "ConstantFluxAndGeoMag")
-        drag.SetField("PredictedWeatherSource", "ConstantFluxAndGeoMag")
+        _check(drag.SetField("HistoricWeatherSource", "ConstantFluxAndGeoMag"), "configure HistoricWeatherSource")
+        _check(drag.SetField("PredictedWeatherSource", "ConstantFluxAndGeoMag"), "configure PredictedWeatherSource")
         for field, key in (("F107", "f107"), ("F107A", "f107a"), ("MagneticIndex", "kp")):
-            drag.SetField(field, forces[key])
-        model.AddForce(drag)
+            _check(drag.SetField(field, forces[key]), f"configure drag {field}")
+        _check(model.AddForce(drag), "attach drag force")
     prop = gmat.Construct("Propagator", "TleTailorProp")
-    prop.SetReference(gmat.Construct(request["integrator"], "TleTailorIntegrator"))
-    prop.SetReference(model)
+    _check(prop.SetReference(gmat.Construct(request["integrator"], "TleTailorIntegrator")), "attach integrator")
+    _check(prop.SetReference(model), "attach force model")
     for field, value in (("InitialStepSize", request["max_step_s"]),
                          ("MaxStep", request["max_step_s"]), ("MinStep", 0.0),
                          ("Accuracy", request["accuracy"])):
-        prop.SetField(field, value)
-    gmat.Initialize()
-    prop.AddPropObject(sat)
-    prop.PrepareInternals()  # Successful original SWIG bindings may return None.
+        _check(prop.SetField(field, value), f"configure propagator {field}")
+    _check(gmat.Initialize(), "initialize propagator")
+    _check(prop.AddPropObject(sat), "attach spacecraft to propagator")
+    _check(prop.PrepareInternals(), "prepare propagator internals")
     integrator = prop.GetPropagator()
+    if integrator is None:
+        raise RuntimeError("Local GMAT failed to return an initialized propagator instance")
     elapsed = 0.0
     samples = []
     for target, utc_mjd in zip(request["times"], request["sample_utc_mjd"]):
         while elapsed < target:
             step = min(request["max_step_s"], target - elapsed)
+            if step <= 0.0:
+                break
             if elapsed + step == elapsed:
                 raise RuntimeError("Output time exceeds floating-point time resolution")
             if not integrator.Step(step):

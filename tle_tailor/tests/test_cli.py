@@ -1,6 +1,5 @@
 """CLI dispatch and Space-Track contracts, with no numerical runs or services."""
 import importlib
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -204,54 +203,58 @@ def test_interrupted_request_has_no_traceback(monkeypatch, capsys):
     assert capsys.readouterr().err == "Cancelled.\n"
 
 
-@pytest.mark.parametrize('path,status,expected', [
-    ('/ajaxauth/login', 401, 'sign-in request failed (HTTP 401)'),
-    ('/ajaxauth/login', 403, 'sign-in request failed (HTTP 403)'),
-    ('/basicspacedata/model/gp', 401, 'query failed (HTTP 401)'),
-    ('/basicspacedata/model/gp', 403, 'query failed (HTTP 403)'),
-    ('/basicspacedata/model/gp', 400, 'query failed (HTTP 400)'),
-    ('/ajaxauth/login', 429, 'rate limit reached (HTTP 429)'),
-    ('/basicspacedata/model/gp', 503, 'service error (HTTP 503)'),
-])
-def test_http_failures_report_only_safe_status_and_stage(path, status, expected, monkeypatch, capsys):
-    import httpx2
-    request = httpx2.Request('POST' if path.endswith('/login') else 'GET',
-                            'https://example.invalid' + path + '?secret=' + SENSITIVE,
-                            headers={'Authorization': SENSITIVE}, content=SENSITIVE.encode())
-    response = httpx2.Response(status, request=request, content=SENSITIVE.encode())
-    error = httpx2.HTTPStatusError(SENSITIVE, request=request, response=response)
-    monkeypatch.setattr(auth, 'prompt_spacetrack_client', lambda: FakeClient(error=error))
-    assert cli.main(['spacetrack', '--norad-id', '25544']) == 1
-    output = capsys.readouterr()
-    assert output.out == '' and expected in output.err
-    assert SENSITIVE not in output.err
-    assert 'example.invalid' not in output.err and path not in output.err
-    assert 'Traceback' not in output.err
+def test_example_and_ephemeris_forward_v2_fit_options(monkeypatch):
+    calls = fake_module(monkeypatch)
+    assert cli.main([
+        "example", "--fixed-bstar", "0.0", "--epoch-obs", "-1",
+        "--satnum", "12345", "--intldesg", "24001A",
+    ]) == 0
+    assert cli.main([
+        "fit-ephemeris", "obs.fth", "--frame", "TEME",
+        "--fixed-bstar", "1e-4", "--epoch-obs", "2",
+        "--satnum", "40019", "--intldesg", "14033K",
+    ]) == 0
+    assert calls == [
+        ("tle_tailor.examples.scripts.deployment", [
+            "--method", "fd",
+            "--fixed-bstar", "0.0",
+            "--epoch-obs", "-1",
+            "--satnum", "12345",
+            "--intldesg", "24001A",
+        ]),
+        ("tle_tailor.examples.scripts.ephemeris_to_tle", [
+            "obs.fth", "--frame", "TEME", "--method", "fd",
+            "--fixed-bstar", "0.0001",
+            "--epoch-obs", "2",
+            "--satnum", "40019",
+            "--intldesg", "14033K",
+        ]),
+    ]
 
 
-@pytest.mark.parametrize('kind,expected', [
-    ('rejected', 'rejected the API sign-in'),
-    ('timeout', 'request timed out'),
-    ('transport', 'transport failed'),
-    ('json', 'unexpected API response'),
-    ('input', 'credentials could not be obtained'),
-    ('local', 'failed during local input/output'),
+@pytest.mark.parametrize("arguments", [
+    ["example", "--satnum", "0"],
+    ["example", "--satnum", "340000"],
+    ["example", "--fixed-bstar", "nan"],
+    ["example", "--fixed-bstar", "2.0"],
+    ["example", "--intldesg", "BAD SPACE"],
+    ["fit-ephemeris", "obs.fth", "--frame", "TEME", "--satnum", "999999"],
 ])
-def test_client_failure_categories_do_not_echo_details(kind, expected, monkeypatch, capsys):
-    import httpx2
-    from spacetrack.base import AuthenticationError
-    request = httpx2.Request('POST', 'https://example.invalid/ajaxauth/login?secret=' + SENSITIVE)
-    errors = {
-        'rejected': AuthenticationError(SENSITIVE),
-        'timeout': httpx2.ReadTimeout(SENSITIVE, request=request),
-        'transport': httpx2.ConnectError(SENSITIVE, request=request),
-        'json': json.JSONDecodeError(SENSITIVE, SENSITIVE, 0),
-        'input': auth.SpaceTrackCredentialsError(SENSITIVE),
-        'local': OSError(SENSITIVE),
-    }
-    monkeypatch.setattr(auth, 'prompt_spacetrack_client', lambda: FakeClient(error=errors[kind]))
-    assert cli.main(['spacetrack', '--norad-id', '25544']) == 1
+def test_invalid_v2_fit_options_rejected_before_loading_workflows(arguments, monkeypatch):
+    calls = fake_module(monkeypatch)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(arguments)
+    assert stopped.value.code == 2
+    assert calls == []
+
+
+def test_spacetrack_missing_extra_prints_install_hint(monkeypatch, capsys):
+    def missing():
+        raise ImportError("No module named 'spacetrack'")
+
+    monkeypatch.setattr(auth, "prompt_spacetrack_client", missing)
+    assert cli.main(["spacetrack", "--norad-id", "25544"]) == 1
     output = capsys.readouterr()
-    assert output.out == '' and expected in output.err
-    assert SENSITIVE not in output.err and 'example.invalid' not in output.err
-    assert 'Traceback' not in output.err
+    assert output.out == ""
+    assert "tle-tailor[spacetrack]" in output.err
+

@@ -6,18 +6,15 @@ For a launch-provider orbit, TLE Tailor uses the bundled **gmatpy** numerical pr
 
 ## Get your first TLE
 
-On standard **CPython 3.14 / Linux x86_64**, create an isolated environment and install the explicitly pinned [0.1.0rc1 prerelease](https://pypi.org/project/tle-tailor/0.1.0rc1/):
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed, open the downloaded project folder and run:
 
 ```bash
-python3.14 -m venv .venv
-. .venv/bin/activate
-python -m pip install --only-binary=gmatpy tle-tailor==0.1.0rc1
-tle-tailor example --output deployment.tle
+uv run tle-tailor example --output deployment.tle
 ```
 
-This offline demonstration uses editable **osculating Keplerian elements**, a declared UTC epoch and EarthMJ2000Eq frame. It fits a 12,000-second arc, prints position/velocity fit errors, and saves two TLE lines. Existing output files are never overwritten. The demo values are synthetic; use the [short quickstart](QUICKSTART.md) to substitute your provider's inputs.
+This offline demonstration uses editable **osculating Keplerian elements**, a declared UTC epoch and EarthMJ2000Eq frame. It fits a 12,000-second arc (supporting `--fixed-bstar`, `--epoch-obs`, `--satnum`, and `--intldesg`), prints position/velocity fit errors, and saves two TLE lines. Existing output files are never overwritten. The demo values are synthetic; use the [short quickstart](QUICKSTART.md) to substitute your provider's inputs.
 
-The supported prerelease target is standard **CPython 3.14 on Linux x86_64**, with a compatible gmatpy wheel. This is a release candidate; see [installation and platform support](docs/installation.md) for the matching [tagged source](https://github.com/dcajacob/tle-tailor/archive/refs/tags/v0.1.0rc1.zip), notebooks and [GitHub wheel](https://github.com/dcajacob/tle-tailor/releases/download/v0.1.0rc1/tle_tailor-0.1.0rc1-py3-none-any.whl). The explicit version pin selects the prerelease.
+Requires standard **CPython 3.12–3.14** and a compatible gmatpy wheel. TLE Tailor is currently tested on **Linux x86_64**; see [installation and platform support](docs/installation.md) before using another platform and for optional extras (`jax`, `spacetrack`, `plots`, `all`). This 0.2.0 release candidate is installed from its source folder unless installed from a built wheel or sdist.
 
 ## Use your own inputs
 

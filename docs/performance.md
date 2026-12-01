@@ -1,6 +1,6 @@
 # Fitting performance
 
-Measured **27 October 2026**. JAX's cold-start cost explains most of the earlier single-worker timing gap. On these two small CPU workloads, warmed JAX was quicker by median for LEO and slightly slower for GEO. **The GEO ranges overlap**; these measurements do not establish that JAX is always faster than finite differences. [Download the numeric receipt](assets/fitting-performance.json) for every repetition, protocol, convergence flag, physical error metric and source hash.
+Measured **27 October 2026** for the legacy `tlefit_equinoctial_eph_*` fitters (which retain their frozen `b9c5de8` solver structure). The v2 solver `tle_tailor.fit_tle` adds hoisted `sgp4init`, fixed 64-sample chunk batching, persistent disk compilation caching, and `warmup_jax()`. JAX's cold-start cost explains most of the earlier single-worker timing gap. On these two small CPU workloads, warmed JAX was quicker by median for LEO and slightly slower for GEO. **The GEO ranges overlap**; these measurements do not establish that JAX is always faster than finite differences. [Download the numeric receipt](assets/fitting-performance.json) for every repetition, protocol, convergence flag, physical error metric and source hash.
 
 ## Cold start and repeated whole fits
 
@@ -54,3 +54,22 @@ uv run --frozen python scripts/benchmark_fitting.py --diagnose --cases leo --out
 The harness forces CPU execution, disables persistent compilation caching and keeps diagnostic logging separate from timed runs. The fitter's `numpy.asarray` Jacobian conversion waits for host results; numerical return values are also explicitly awaited/converted before the timer stops. This follows JAX's [benchmarking guidance](https://docs.jax.dev/en/latest/201/profiling.html) and [asynchronous-dispatch explanation](https://docs.jax.dev/en/latest/async_dispatch.html).
 
 The measured machine used Linux x86-64, an Intel Core i7-12700H with 20 logical CPUs, CPython 3.14.4, NumPy 2.5.3, SciPy 1.18.1, SGP4 2.27, Skyfield 1.55 and JAX/JAXlib 0.11.2 with float64 enabled. OpenMP/OpenBLAS/MKL thread environment values were each 1; this does not imply that every JAX runtime thread is restricted to one core. Other coordinated project test jobs were paused. Cold here means a fresh process with no persistent JAX cache; filesystem caches were not flushed. CPU frequency and affinity were not locked. Five repetitions provide observed ranges, not a confidence interval or a cross-machine speed guarantee.
+
+## v2 solver (`tle_tailor.fit_tle`)
+
+Measured **30 November 2026** on Linux x86-64 (16 logical CPUs, CPython 3.14.4, NumPy 2.5.3, SciPy 1.18.1, SGP4 2.27, Skyfield 1.55, JAX/JAXlib 0.11.2, `OMP_NUM_THREADS=OPENBLAS_NUM_THREADS=MKL_NUM_THREADS=1`, CPU platform) using the same 61-fit / 31-holdout LEO and GEO trajectories (`epoch_obs=0`, `lamda=1.0`, `max_iter=35`, `rms_epsilon=0.002`, `initial_bstar=1e-6`). Each row ran in its own fresh Python subprocess followed by five same-process repetitions.
+
+| Case / mode | Import (s) | First fit (s) | Import + first fit (s) | Warm median, n=5 (s) | Warm min–max (s) | Effective method / iters | Exported fit / holdout pos RMS (m) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| LEO / FD | 0.0138 | 0.0205 | 0.0344 | 0.0183 | 0.0182–0.0184 | `fd` / 9 | 0.00129 / 0.002779 |
+| LEO / JAX (no cache) | 0.0143 | 1.3627 | 1.3770 | 0.0184 | 0.0169–0.0190 | `jax` / 9 | 0.00129 / 0.002779 |
+| LEO / JAX (disk cache hit) | 0.0141 | 0.4380 | 0.4521 | 0.0148 | 0.0144–0.0183 | `jax` / 9 | 0.00129 / 0.002779 |
+| GEO / FD | 0.0142 | 0.0137 | 0.0279 | 0.0116 | 0.0116–0.0117 | `fd` / 5 | 0.1920 / 0.4136 |
+| GEO / JAX (no cache) | 0.0139 | 0.1873 | 0.2012 | 0.0118 | 0.0117–0.0121 | `fd` (fallback) / 5 | 0.1920 / 0.4136 |
+| GEO / JAX (disk cache hit) | 0.0141 | 0.1879 | 0.2020 | 0.0121 | 0.0121–0.0123 | `fd` (fallback) / 5 | 0.1920 / 0.4136 |
+
+Key differences relative to the legacy `tlefit_equinoctial_eph_*` implementations above:
+
+- **Lazy imports (`~0.014 s`):** Importing `tle_tailor.fitting.solver` no longer imports JAX or runs an eager module-level JIT compilation, cutting cold `FD` startup + first LEO fit from `0.305 s` to `0.034 s`.
+- **Hoisted `sgp4init` + 64-sample chunking:** For near-Earth orbits (LEO), uncached cold JAX import + first fit dropped from `6.992 s` to `1.377 s`, and pre-warming via `tle_tailor.warmup_jax()` (`1.468 s` returned; `1.828 s` subprocess wall time) reduces subsequent fresh-process cold JAX fits to `0.452 s` (disk cache hit) and `0.0148 s` warm median.
+- **Deep-space fallback:** For GEO (`period >= 225 min`), `method="jax"` detects the `sgp4_jax` domain limit before compiling and falls back to `fd`; its `~0.19 s` first-fit cost comes from importing JAX once in that process.

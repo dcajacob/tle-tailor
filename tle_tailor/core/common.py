@@ -55,6 +55,7 @@ def create_sgp4_sat(elements, satellite, ops_mode="i"):
     )
 
     sat = EarthSatellite.from_satrec(satrec, ts)
+    sat.model.jdsatepoch = jdsatepoch
     sat.model.jdsatepochF = satellite.model.jdsatepochF
 
     return sat

@@ -58,6 +58,7 @@ def create_sgp4_sat(elements, jd, jdf, ops_mode="i"):
     satrec.revnum = 1
 
     sat = EarthSatellite.from_satrec(satrec, ts)
+    sat.model.jdsatepoch = jd
     sat.model.jdsatepochF = jdf
 
     return sat

@@ -38,6 +38,7 @@ TEST_FILES = (
     'test_config_portability.py', 'test_workflow_notebooks.py', 'test_no_bstar_notebook.py',
     'test_fixed_bstar_long_arc.py', 'test_mission_workflow_dispatch.py', 'test_release_check.py',
     'test_cli.py', 'test_first_use.py', 'test_examples_metadata.py', 'test_examples_layout.py',
+    'test_imports.py', 'test_solver_v2.py',
 )
 ALLOWED_TEST_SKIPS = {
     'test_fixed_drag_fit_is_finite_and_improves_epoch_state':
@@ -288,6 +289,7 @@ except ImportError:
     pass
 else:
     iers.conf.auto_download = False
+    iers.conf.auto_max_age = None
 ''')
     environment = os.environ.copy()
     for name in ('GMAT_API_PATH', 'GMAT_PYTHON', 'SPACETRACK_USER', 'SPACETRACK_PWD', 'PYTHONHOME',

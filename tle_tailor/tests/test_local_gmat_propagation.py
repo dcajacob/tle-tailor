@@ -142,7 +142,7 @@ print('fake legacy API diagnostic on stderr', file=sys.stderr)
 
 @pytest.fixture(autouse=True)
 def offline_earth_orientation():
-    with iers.conf.set_temp('auto_download', False):
+    with iers.conf.set_temp('auto_download', False), iers.conf.set_temp('auto_max_age', None):
         yield
 
 

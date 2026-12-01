@@ -64,9 +64,9 @@ def run_opm_workflow(method, argv=None):
     import numpy as np
     from sgp4.exporter import export_tle
     from tle_tailor.propagation import CartesianState, TLEOrbit, get_propagator, propagate
-    from .gmatpy_state_to_tle import state_rms, local_gmat_options
+    from .gmatpy_state_to_tle import local_gmat_options, sample_offsets, state_rms
 
-    elapsed_seconds = np.append(np.arange(0.0, args.duration, args.cadence), args.duration)
+    elapsed_seconds = sample_offsets(args.duration, args.cadence)
     if len(elapsed_seconds) < 8:
         parser.error('choose duration and cadence that yield at least 8 fit samples')
     if args.input_kind == 'opm':

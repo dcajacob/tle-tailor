@@ -22,9 +22,9 @@ The small example checks finite values and perigee above the Earth reference equ
 
 GMAT's `convert_state(..., from_type="Keplerian", anomaly="TA")` converts these elements to Cartesian km/km/s. The default GMAT model then propagates the state: EGM96 8×8, Sun/Moon gravity, spherical SRP, drag off, and the library's default 1000 kg/1 m² spacecraft. These **demonstration assumptions are not a CubeSat-specific force model**. Configure your actual spacecraft/forces through the [Python propagation API](propagators.md) when those effects matter.
 
-The default arc is 12,000 seconds at 120-second spacing, including both endpoints (101 samples). `--duration` and `--cadence` change these in SI seconds. Both fitters use the SGP4 forward model; `--method jax` selects automatic differentiation instead of the default finite differences.
+The default arc is 12,000 seconds at 120-second spacing, including both endpoints (101 samples). `--duration` and `--cadence` change these in SI seconds. Both fitters use the SGP4 forward model via `tle_tailor.fitting.solver.fit_tle`; `--method jax` selects automatic differentiation (requiring `tle-tailor[jax]`, automatically falling back with a warning to central finite differences on deep-space, low-perigee, circular, or equatorial regimes where `sgp4_jax` is not applicable) instead of the default finite differences. Additional options: `--fixed-bstar VALUE` holds BSTAR fixed during fitting, `--epoch-obs INDEX` selects which sample index sets the TLE epoch (`0` default), and `--satnum` / `--intldesg` override the output TLE satellite number and international designator.
 
-The printed physical RMS is measured after exporting and reparsing the TLE. It covers the fit arc only. No independent hold-out or launch dispersions are inferred from it. The output file contains two standard TLE lines; its catalog number/designator are placeholders, not assigned identities. Existing files are never overwritten.
+The printed physical RMS is measured after exporting and reparsing the TLE. It covers the fit arc only. No independent hold-out or launch dispersions are inferred from it. The output file contains two standard TLE lines; without `--satnum` / `--intldesg`, its catalog number/designator are placeholders, not assigned identities. Existing files are never overwritten.
 
 ## Prediction limits
 

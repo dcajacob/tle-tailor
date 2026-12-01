@@ -18,7 +18,7 @@ Declare `--frame TEME` or `--frame ITRS` for both position and velocity. ITRS sa
 
 A dataframe can be saved with `df.to_feather("my-orbit.fth")`. [`Ephemeris.to_dataframe()`](propagators.md) already returns these labelled columns. For your own provider data, verify its frame, units and UTC conversion before creating the file.
 
-The entire supplied interval is fitted; choose/subset the input arc first if you need a different interval or a separate hold-out. `--method jax` selects the alternative fitter. Output reports the interval and position/velocity errors after TLE rounding, then writes the two lines to a new file. Existing files are never overwritten.
+The entire supplied interval is fitted; choose/subset the input arc first if you need a different interval or a separate hold-out. `--method jax` selects the automatic-differentiation fitter (`tle-tailor[jax]`, with automatic finite-difference fallback on unsupported deep-space/low-perigee/singular regimes). `--fixed-bstar VALUE`, `--epoch-obs INDEX`, `--satnum NUMBER`, and `--intldesg DESIGNATOR` configure fixed drag, TLE epoch sample selection, and output TLE identifiers. Output reports the interval and position/velocity errors after TLE rounding, then writes the two lines to a new file. Existing files are never overwritten.
 
 This measures agreement with the supplied ephemeris, not independent physical truth or an unmeasured future interval. See [fit errors and limitations](accuracy.md). For existing GPS/ICESat studies and notebooks, see [examples](workflows.md).
 

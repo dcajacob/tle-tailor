@@ -37,9 +37,13 @@ def isolated_auth(monkeypatch, tmp_path):
         monkeypatch.delenv(key, raising=False)
     original_parser = auth.dotenv_values
 
-    def private_test_parser(path, **options):
-        assert Path(path).resolve().is_relative_to(tmp_path.resolve())
-        return original_parser(path, **options)
+    def private_test_parser(path=None, *, stream=None, **options):
+        if path is not None:
+            assert Path(path).resolve().is_relative_to(tmp_path.resolve())
+        else:
+            assert stream is not None
+            assert Path(auth.credential_file()).resolve().is_relative_to(tmp_path.resolve())
+        return original_parser(path, stream=stream, **options)
 
     monkeypatch.setattr(auth, "dotenv_values", private_test_parser)
     clients = []

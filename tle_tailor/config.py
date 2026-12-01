@@ -1,5 +1,6 @@
 import configparser
 import os
+import tomllib
 from importlib.resources import files
 from pathlib import Path
 
@@ -12,7 +13,7 @@ _data_override = os.environ.get("TLE_TAILOR_DATA_DIR")
 data_path = Path(_data_override).expanduser() if _data_override else _packaged_data
 config_path = _packaged_data.joinpath("default_config.toml")
 gmat_path = files("tle_tailor.gmat")
-config.read(config_path)
+config.read_dict(tomllib.loads(config_path.read_text(encoding="utf-8")))
 
 gmat_api_path = config['gmat']['api_path']
 _output_path = Path(os.environ.get("TLE_TAILOR_OUTPUT_DIR", Path.cwd() / "output")).expanduser()

@@ -3,6 +3,7 @@ Test that all imports work correctly after the reorganization.
 """
 
 import pytest
+import subprocess
 import sys
 import ast
 import json
@@ -48,8 +49,22 @@ def test_fitting_imports():
     assert helper not in policy['runtime_files']
     backend = tomllib.loads((root / 'pyproject.toml').read_text())['tool']['uv']['build-backend']
     assert all(helper in backend[kind] for kind in ('source-exclude', 'wheel-exclude'))
-    assert 'coarse_fit' not in sys.modules
-    assert 'tle_tailor.fitting.coarse_fit' not in sys.modules
+    clean_check = """
+import sys
+from tle_tailor.fitting import (
+    fixed_bstar,
+    solver,
+    tlefit_coe_fd,
+    tlefit_coe_jax,
+    tlefit_equinoctial_eph_fd,
+    tlefit_equinoctial_eph_jax,
+    tlefit_equinoctial_fd,
+    tlefit_equinoctial_jax,
+)
+assert 'coarse_fit' not in sys.modules
+assert 'tle_tailor.fitting.coarse_fit' not in sys.modules
+"""
+    subprocess.run([sys.executable, '-c', clean_check], cwd=root, check=True)
     # A preserved local helper may exist in the research checkout. It must not
     # become an active fitter dependency, even when earlier imports are cached.
     for relative in policy['runtime_files']:

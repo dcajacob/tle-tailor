@@ -1,6 +1,6 @@
 # Optional Space-Track lookup
 
-The deployment and supplied-ephemeris workflows run without Space-Track. To retrieve one latest TLE using your own account:
+The deployment and supplied-ephemeris workflows run without Space-Track. Installing the optional `[spacetrack]` extra (`pip install 'tle-tailor[spacetrack]'` or `uv sync --extra spacetrack`) enables retrieving the latest TLE using your own account:
 
 ```bash
 uv run tle-tailor spacetrack --norad-id 25544

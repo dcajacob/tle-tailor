@@ -83,12 +83,37 @@ def test_itrs_conversion_preserves_velocity_terms_and_global_iers(monkeypatch, t
 
 
 def test_output_is_exclusive_and_report_uses_reparsed_tle(monkeypatch, tmp_path, capsys):
-    from sgp4.api import Satrec
-    from tle_tailor.fitting import tlefit_equinoctial_eph_fd as fitter
+    from tle_tailor.fitting import solver
     line1 = '1 40019U 14033K   21064.48089419  .00000027  00000-0  13123-4 0  9994'
     line2 = '2 40019  97.7274 245.3630 0083155 314.3836  45.0579 14.67086574359033'
-    model = Satrec.twoline2rv(line1, line2); satellite = SimpleNamespace(model=model)
-    monkeypatch.setattr(fitter, 'test_tle_fit_normalized_equinoctial', lambda *a, **kw: (3, satellite, None, .1))
+    model = object(); satellite = SimpleNamespace(model=model)
+    fake_result = solver.TleFitResult(
+        satellite=satellite,
+        tle_lines=(line1, line2),
+        elements_coe=(7000.0, 0.008, 1.7, 4.2, 5.4, 0.78, 1e-4),
+        elements_eqn=(7000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1e-4),
+        epoch=pd.Timestamp('2024-01-01T00:00:00Z').to_pydatetime(),
+        iterations=3,
+        converged=True,
+        termination='weighted RMS and relative step criteria met',
+        method='fd',
+        effective_method='fd',
+        fallback_reason=None,
+        fixed_bstar=None,
+        position_rms_km=0.1,
+        velocity_rms_km_s=0.0001,
+        exported_position_rms_km=0.13,
+        exported_velocity_rms_km_s=0.0002,
+        weighted_sigma=0.1,
+        sigmas=(0.1,),
+        steps=(),
+        dampings=(1.0,),
+        covariance=None,
+        jacobian=None,
+        jacobian_evaluations=3,
+        trial_evaluations=3,
+    )
+    monkeypatch.setattr(solver, 'fit_tle', lambda *a, **kw: fake_result)
     def rms(exported, *args):
         assert exported.model is not model
         return .13, .0002

@@ -10,9 +10,6 @@ from datetime import timezone
 
 from pathlib import Path
 
-import pytz
-
-
 def _load_legacy_gmat():
     """Initialize the separate legacy API only when it is actually requested."""
     loaded = sys.modules.get("gmatpy")
@@ -26,9 +23,16 @@ def _load_legacy_gmat():
     paths = sys.path[:]
     modules = set(sys.modules)
     try:
-        api_path = os.environ.get("GMAT_API_PATH", gmat_api_path)
-        if api_path:
-            sys.path.append(str(api_path))
+        api_path = os.environ.get("GMAT_API_PATH")
+        if not api_path or not api_path.strip():
+            api_path = gmat_api_path
+        if not api_path or not str(api_path).strip():
+            raise ImportError(
+                "The legacy GMAT API is unavailable for this Python. Set GMAT_API_PATH "
+                "to a compatible API installation, or use the standalone gmatpy "
+                "propagator described in docs/gmatpy.md."
+            )
+        sys.path.insert(0, str(api_path))
         loader = import_module("load_gmat")
         return loader.gmat
     except Exception as exc:
@@ -48,7 +52,6 @@ def _load_legacy_gmat():
         sys.path[:] = paths
 
 import numpy as np
-import matplotlib.pyplot as plt
 
 from collections import namedtuple
 
@@ -60,16 +63,18 @@ from scipy import interpolate
 
 import pandas as pd
 
+from sgp4 import exporter
+from sgp4.api import Satrec, WGS72
+from sgp4.conveniences import sat_epoch_datetime
 from skyfield.api import utc, Topos, EarthSatellite, load, wgs84, N, W
 from skyfield import almanac
 
 # import coord_skyfield
 from tle_tailor.core.coord_skyfield import ITRF2TEME
 
-from tle_tailor.fitting.tlefit_equinoctial_eph_jax import *
+test_tle_fit_normalized_equinoctial = None
 
-
-ts = load.timescale()
+ts = load.timescale(builtin=True)
 
 
 def load_solar_ephemeris(path=None):
@@ -158,8 +163,10 @@ def sun_sync_inclination(altitude, ecc=0):
 #     opt = scipy.optimize.minimize_scalar(func, Omega_guess, args=(inclination, t, vernal_equinox, LTAN))
 #     return opt
 
-def find_sso_raan(LTAN, vernal_equinox, inclination=97.95, t=datetime.now(timezone.utc)):
+def find_sso_raan(LTAN, vernal_equinox, inclination=97.95, t=None):
     # Find the right ascension of the ascending node for a sun-synchronous orbit
+    if t is None:
+        t = datetime.now(timezone.utc)
     
     # FIXME: This is a circular Earth orbit assumption, checkout Vallado alpha_FMS page 178?
     alpha_s = 360 / 365.242189 # Right ascension dot of the mean sun
@@ -240,13 +247,13 @@ def earth_angles(alt, eps=0.0, eta=None, eca=None):
     halfang = np.arcsin(6378.137 / (6378.137 + alt)) # OCDM 9-2
     maxeca = np.arccos(6378.137 / (6378.137 + alt)) # OCDM 9-2 # FIXME: should eb related to halfang by trig identity
     
-    if eca:
+    if eca is not None:
         assert eca <= np.pi / 2., "Lambda (eca) must be in radians."
         assert maxeca > eca, "Requested Earth central angle (lambda) is greater than the true outer horizon for the selected altitude."
         eta = np.arctan2(np.sin(halfang) * np.sin(eca), (1 - np.sin(halfang) * np.cos(eca))) # OCDM 9-3
         eps = np.arccos(np.sin(eta)/np.sin(halfang)) # OCDM 9-4
         assert eps <= np.pi/2., "Epsilon (eps) must be in radians."
-    elif eta: # satellite half-angle defined
+    elif eta is not None: # satellite half-angle defined
         assert eta <= np.pi/2., "Eta (eta) must be in radians."
         eps = np.arccos(np.sin(eta) / np.sin(halfang)) # OCDM 9-4
         assert eps <= np.pi/2., "Epsilon (eps) must be in radians."
@@ -255,8 +262,8 @@ def earth_angles(alt, eps=0.0, eta=None, eca=None):
         eta = np.arcsin(np.cos(eps) * np.sin(halfang)) # OCDM 9-5
         assert eta <= np.pi/2., "Eta (eta) must be in radians."
         eca = np.pi / 2 - eps - eta # OCDM 9-6
-        
-    D = 6378.137 * np.sin(eca) / np.sin(eta) # OCDM 9-7 # FIXME: I do't think this is right
+
+    D = float(alt) if np.isclose(eta, 0.0) else 6378.137 * np.sin(eca) / np.sin(eta) # OCDM 9-7
     D0 = 6378.137 / np.tan(halfang) # OCDM 9-8
         
     angles = EarthAngles(rho=halfang, half_angle=halfang,
@@ -285,7 +292,7 @@ def name_sat(satellite, name="", object_id=99999, classification="U", intldesg="
         WGS72,
         ops_mode,
         object_id,
-        round(model.jdsatepoch + model.jdsatepochF - 2433281.5, 8),
+        round((float(model.jdsatepoch) - 2433281.5) + float(model.jdsatepochF), 8),
         model.bstar,
         0.0,
         0.0,
@@ -304,10 +311,16 @@ def name_sat(satellite, name="", object_id=99999, classification="U", intldesg="
     satrec.revnum = 1
 
     sat = EarthSatellite.from_satrec(satrec, ts)
+    sat.model.jdsatepoch = model.jdsatepoch
     sat.model.jdsatepochF = model.jdsatepochF
     sat.name = name
 
     return sat
+
+def _gmat_month_name(month):
+    return ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[month - 1]
+
 
 def fit_tle_from_gmat(a, ecc, inc, raan, aop, nu, epoch, object_id=99999):
     """
@@ -330,13 +343,20 @@ def fit_tle_from_gmat(a, ecc, inc, raan, aop, nu, epoch, object_id=99999):
     epoch : datetime.datetime
         Epoch, timezone-aware (ideally UTC)
     object_id : int, optional
-        Satellite catalog number (default: 99999)\
+        Satellite catalog number (default: 99999)
     """
-    # Fit a TLE from a GMAT ephemeris file
+    if isinstance(object_id, bool) or not isinstance(object_id, int) or not (1 <= object_id <= 339999):
+        raise ValueError("object_id must be an integer between 1 and 339999")
+    if not isinstance(epoch, datetime) or epoch.tzinfo is None or epoch.utcoffset() is None:
+        raise ValueError("epoch must be a timezone-aware datetime")
 
     gmat = _load_legacy_gmat()
 
-    epochs = [epoch.strftime('%d %b %Y %H:%M:%S.%f')[:-3]]
+    epoch_utc = epoch.astimezone(timezone.utc)
+    epochs = [
+        f"{epoch_utc:%d} {_gmat_month_name(epoch_utc.month)} "
+        f"{epoch_utc:%Y %H:%M:%S}.{epoch_utc.microsecond // 1000:03d}"
+    ]
 
     # FIXME: Maybe there's a better way to do this with the GMAT API
     if ecc == 0:
@@ -392,7 +412,8 @@ def fit_tle_from_gmat(a, ecc, inc, raan, aop, nu, epoch, object_id=99999):
 
     # FIXME: We need to probably hand jam the "ElapsedSecs" limit
 
-    gmat.RunScript()
+    if gmat.RunScript() is False:
+        raise RuntimeError("GMAT RunScript failed")
 
     for idx, t in enumerate(epochs):
         ephemeris_file = output_dir / "OverviewLEO.e"
@@ -423,8 +444,13 @@ def fit_tle_from_gmat(a, ecc, inc, raan, aop, nu, epoch, object_id=99999):
             epoch_obs = 0
             lamda = 1e-3 * 0 + 1 # Interesting.The smaller number works, but diverges. This is better
             rms_epsilon = 0.002
+            fit_fn = test_tle_fit_normalized_equinoctial
+            if fit_fn is None:
+                from tle_tailor.fitting.tlefit_equinoctial_eph_jax import (
+                    test_tle_fit_normalized_equinoctial as fit_fn,
+                )
             iterations, solve_sat, elements_coe, sigma, sigmas, dxs, bs, lamdas, b_epoch, b_new_epoch, b, P, A = \
-            test_tle_fit_normalized_equinoctial(t, ephemeris, last_obs=last_obs, obs_stride=obs_stride, epoch_obs=epoch_obs, lamda=lamda, rms_epsilon=rms_epsilon, debug=False)
+            fit_fn(t, ephemeris, last_obs=last_obs, obs_stride=obs_stride, epoch_obs=epoch_obs, lamda=lamda, rms_epsilon=rms_epsilon, debug=False)
 
             # Optionally thin the observations
             tt = t[::obs_stride]
@@ -440,7 +466,7 @@ def fit_tle_from_gmat(a, ecc, inc, raan, aop, nu, epoch, object_id=99999):
             epoch = sat_epoch_datetime(solve_sat.model)
             year = str(epoch.year)[-2:]
             day_of_year = epoch.timetuple().tm_yday
-            intldesg = f'{year}{day_of_year}{string.ascii_uppercase[idx + 1]}'
+            intldesg = f'{year}{day_of_year:03d}{string.ascii_uppercase[idx + 1]}'
             solve_sat = name_sat(solve_sat, name=str(object_id), object_id=object_ids[idx], intldesg=intldesg)
 
             TLE = '\n'.join(exporter.export_tle(solve_sat.model))
