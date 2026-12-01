@@ -1,6 +1,6 @@
-# Validation results
+# Validation Results
 
-Updated **26 October 2026**. These are measured reference-agreement results, not a general promise of orbit accuracy. [Download the complete numeric receipt](assets/validation-results.json) for full-precision and exported-TLE position/velocity RMS, maximum errors, RTN components, protocols, timings and provenance hashes. Tables round values for readability; acceptance checks use the original unrounded numbers.
+Measured regression and catalogue comparisons covering both the v2 solver (`tle_tailor.fit_tle`) and the legacy `b9c5de8`-derived equinoctial and classical-element fitters. Every number below comes from independent post-export SGP4 checks against the [complete numeric receipt](assets/validation-results.json) (tables round values for readability; pass/fail gates compare unrounded full-precision metrics).
 
 ## Which Vallado test set?
 

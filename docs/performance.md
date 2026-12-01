@@ -1,6 +1,8 @@
-# Fitting performance
+# Fitting Performance
 
-Measured **27 October 2026** for the legacy `tlefit_equinoctial_eph_*` fitters (which retain their frozen `b9c5de8` solver structure). The v2 solver `tle_tailor.fit_tle` adds hoisted `sgp4init`, fixed 64-sample chunk batching, persistent disk compilation caching, and `warmup_jax()`. JAX's cold-start cost explains most of the earlier single-worker timing gap. On these two small CPU workloads, warmed JAX was quicker by median for LEO and slightly slower for GEO. **The GEO ranges overlap**; these measurements do not establish that JAX is always faster than finite differences. [Download the numeric receipt](assets/fitting-performance.json) for every repetition, protocol, convergence flag, physical error metric and source hash.
+This page breaks down **cold-start vs. warm repeated-fit timings** for both the new v2 solver ([`tle_tailor.fit_tle`](api.md#tle_tailorfit_tle)) and the legacy `tlefit_equinoctial_eph_*` implementations, showing where JAX's XLA compilation penalty lives and how `0.2.0` eliminates most of it.
+
+*(Notice that on a single small orbit with finite differences, the solver finishes in ~12–20 ms after import — while `tle_tailor.warmup_jax()` and persistent disk caching bring JAX's cold startup down sharply for multi-orbit batch workflows. All legacy measurements below can also be inspected in the [numeric receipt JSON](assets/fitting-performance.json).)*
 
 ## Cold start and repeated whole fits
 

@@ -1,124 +1,99 @@
-# Worked example: GPS-derived ephemerides to a TLE
+# Walkthrough: GPS Ephemeris to TLE
 
-This path begins with a receiver-derived or otherwise supplied sequence of Cartesian positions **and velocities**. Fit those observations directly: generating another reference trajectory first would replace the information you already have. This is not a raw pseudorange, carrier-phase, RINEX, or vendor receiver-log importer.
+When your spacecraft already downlinks onboard GPS positions and velocities (or you have a post-processed orbit ephemeris), you don't want to propagate a numerical model over top of them — you want to fit SGP4 straight to the observations.
 
-The [runnable driver](examples/gps_to_tle.py) has two deliberately separate modes:
+The [GPS driver](examples/gps_to_tle.py) walks through that workflow end to end with two modes:
 
-- `--input FILE`: read a caller-prepared Feather ephemeris and fit it. **No reference propagation occurs in this mode.**
-- `--simulate`: generate an offline **SIMULATED GPS-style** table from a GMAT numerical trajectory, a full-state ITRS conversion, and seeded noise. It contains no real receiver or flight data and establishes no general real-GPS accuracy claim.
+- **`--input FILE`:** Read your prepared Feather ephemeris (no propagation step), filter bad fixes, convert `ITRS → TEME`, fit a TLE on the leading window, and score extrapolation on withheld tail samples.
+- **`--simulate`:** Generate an offline synthetic noisy-ITRS dataset with a few flagged bad fixes so you can test the whole pipeline without flight data.
 
-For the shortest direct-fit command without a separate holdout analysis, see [supplied ephemerides](ephemerides.md). This walkthrough adds an explicit quality selection and a future interval that never enters the fit.
+*(For a quick one-liner without holdout splitting, see [`tle-tailor fit-ephemeris`](ephemerides.md).)*
 
-## 1. Establish the input contract
+---
 
-The file must contain these columns:
+## 1. Input table contract
+
+Prepare an Apache Feather table (`.fth` or `.feather`) with full 6-state vectors:
 
 | Column | Required meaning |
 | --- | --- |
-| `timestamp` (or legacy `time`) | A timezone-aware **UTC** datetime per state, strictly increasing and unique |
+| `timestamp` *(or `time`)* | Timezone-aware **UTC** datetime per row, strictly increasing and unique |
 | `x`, `y`, `z` | Earth-centered Cartesian position in **km** |
 | `xdot`, `ydot`, `zdot` | Matching Cartesian velocity in **km/s** |
-| Optional status column | A caller-defined quality flag whose meaning you know |
+| *(optional)* status column | Receiver solution quality flag for pre-fit filtering |
 
-Declare either TEME or ITRS for **both** position and velocity. A receiver's generic “ECEF” label does not by itself establish the terrestrial realization or velocity convention. If documented source positions and velocities are meters and meters per second, convert both sets to km and km/s before saving the input. Do not apply a position-only unit conversion.
+!!! warning "Time scale & rotating-frame checklist"
+    - **Convert GPS time to UTC first:** Don't slap a `UTC` timezone label onto raw GPS week/tow timestamps without applying the GPS–UTC leap-second offset.
+    - **Convert velocity with rotation rate:** Declare `--frame ITRS` (or `TEME`) for both position and velocity. Never transform ECEF positions with a rotation matrix alone and forget the $\boldsymbol{\omega} \times \mathbf{r}$ velocity term.
+    - **Units:** Convert receiver meters and meters/sec cleanly to **km** and **km/s**.
+    - **Leap seconds:** TLE Tailor uses Python `datetime` subtraction internally and rejects intervals spanning a UTC leap second; split those at the boundary.
 
-**A GPS time scale is not made UTC by attaching a UTC timezone label.** Resolve receiver GPS week/time-of-week, rollover, and GPS-versus-UTC conventions with the source metadata and a suitable time conversion before building this file. Do not subtract an undocumented constant or guess whether the receiver already performed the conversion. Similarly, do not silently localize an unknown naive timestamp as UTC. The loader requires an already declared UTC series; it does not infer the source time scale.
+---
 
-The underlying fitter uses Python datetimes. Account for their microsecond precision in your input preparation. UTC leap-second crossings are rejected; split such intervals explicitly rather than hiding the discontinuity.
+## 2. Filter bad fixes before fitting
 
-The example does not ingest covariance or change the fitter's existing observation weights. A receiver's quoted accuracy field does not automatically become a least-squares weight here.
-
-## 2. Review quality before fitting
-
-Choose valid navigation solutions using the receiver's actual documentation: invalid fixes, resets, maneuvers, implausible values, time discontinuities, and known bad intervals need deliberate treatment. A numeric fix/status code is not universal across receivers. Inspect gaps and retain a record of exclusions; the driver does not smooth, interpolate, resample, sort, deduplicate, or invent a statistical outlier threshold.
-
-For an input that has an explicitly prepared `status` column containing the text `valid` for acceptable observations:
+A handful of unlocked or diverged GPS solutions can pull an unweighted least-squares fit wildly off course. Filter on your receiver's documented fix-status flag first:
 
 ```bash
-uv run python docs/examples/gps_to_tle.py --input my-gps-utc.fth --frame ITRS --status-column status --accepted-status valid --fit-seconds 7200 --output-dir output/gps-fit
+uv run python docs/examples/gps_to_tle.py \
+  --input my-gps-utc.fth \
+  --frame ITRS \
+  --status-column status \
+  --accepted-status valid \
+  --fit-seconds 7200 \
+  --output-dir output/gps-fit
 ```
 
-The equality filter is applied before frame conversion and strict validation. Missing or other status values are excluded and counted. Adapt these two status arguments to your own declared schema; omitting both in real-input mode means no status filter was requested. It does not certify every row as a good receiver solution.
+`gps_to_tle.py` keeps only rows matching `--accepted-status`, saves them to `selected_input.feather`, validates timestamps/units with [`load_samples`](ephemerides.md), and refuses to touch your original input file or overwrite an existing `--output-dir`.
 
-The selected rows are written to a new `selected_input.feather`, then passed through the existing `load_samples` function. It rejects missing columns, nonfinite states, naive/non-UTC times, duplicate or non-increasing epochs, and fewer than eight samples. The input file is not modified. Existing output directories and product files are never overwritten; select a new directory for another run.
+---
 
-## 3. Convert the whole state, including velocity
+## 3. Convert frames, fit, and evaluate hold-out
 
 ```python
 from tle_tailor.examples.scripts.ephemeris_to_tle import load_samples
-
-samples = load_samples(selected_input, frame="ITRS")
-```
-
-For TEME input no frame conversion is needed. For ITRS input, the existing Astropy bridge attaches a `CartesianDifferential` to each position at its actual epoch and transforms the complete state to TEME. Rotating velocity with only the position rotation matrix omits the rotating-frame velocity term. Do not relabel ITRS as TEME or transform position while leaving velocity in the original frame.
-
-Earth-orientation data and time conventions affect this conversion. The example uses available installed data with downloads disabled; it does not fetch fresh reference data or silently establish their suitability for a new mission epoch. [Frames and sampling](propagators.md) and [model/data limits](gmatpy.md) describe the shared contracts.
-
-## 4. Keep the holdout out of the fit
-
-The driver's `--fit-seconds` boundary is elapsed UTC time from the **first retained observation**. Samples through that boundary enter the fit; all later retained samples are withheld. With a continuous three-hour file and `--fit-seconds 7200`, the first two hours fit the TLE and the remaining hour tests extrapolation against observations.
-
-The actual selected timestamps and sample counts are reported. Gaps and irregular cadence remain visible; the driver does not invent a sample at the boundary. It requires at least eight fit observations and one later holdout observation. For a longer real input file, **all remaining observations** form the holdout: read its reported start/end instead of assuming a one-hour horizon. `--holdout-seconds`, `--cadence`, and `--seed` control simulation generation only.
-
-The driver creates separate `Ephemeris` objects and calls:
-
-```python
 from tle_tailor.examples.scripts._fitting import fit_samples
+from tle_tailor.examples.scripts.gmat_integration.gmatpy_state_to_tle import state_rms
 from tle_tailor.propagation import TLEOrbit
 
+samples = load_samples(selected_input, frame="ITRS")  # uses offline Astropy ITRS -> TEME
+# Split samples at --fit-seconds (e.g. first 2 h fit, remainder held out)
 lines = fit_samples(fit, method="fd", output=new_directory / "fitted.tle")
 product = TLEOrbit.from_lines(*lines)
 ```
 
-The future samples are not used to seed or solve the fit. The existing SGP4 ephemeris fitter and its controls are retained. `--method jax` selects the alternative derivative implementation; no acceptance threshold is relaxed.
+Notice two things the driver does automatically:
 
-The driver evaluates `state_rms(product, timestamps, states)` separately on fit and holdout data. Both are errors of the **exported and reparsed TLE**, including field rounding. Position RMS uses the three-dimensional position distance, reported in meters; velocity RMS is separate, in meters per second. Weighted sigma and an iteration/convergence diagnostic must not be read as those physical errors. Inspect any iteration-limit warning.
+1. For `--frame ITRS`, Astropy attaches a `CartesianDifferential` at each epoch so rotating-frame velocity transforms accurately into TEME (offline IERS mode — no network download needed).
+2. Everything strictly after `--fit-seconds` stays completely outside the fit, giving you an honest hold-out position and velocity RMS of the **exported and reparsed TLE**. Pass `--method jax` to switch from FD to JAX autodiff.
 
-## 5. Run the reproducible simulated case
+---
 
-Without real input data, run:
+## 4. Try the offline simulation mode
+
+Don't have flight telemetry handy? Generate and fit a seeded noisy-ITRS fixture locally:
 
 ```bash
 uv run python docs/examples/gps_to_tle.py --simulate --output-dir output/gps-simulated
 ```
 
-The simulation uses the same declared synthetic LEO state as the [deployment walkthrough](walkthrough-deployment.md), at `2024-01-01T00:00:00Z`. gmatpy generates three hours of numerical reference at 120-second cadence. The force model is EGM96 8×8 plus Sun/Moon, with SRP and drag off; spacecraft assumptions are a fictional 15 kg and `0.087 m²` drag area. Existing integration settings are `1e-12` accuracy and 60-second maximum step.
+Behind the scenes, `--simulate` propagates the synthetic LEO orbit from [Deployment predictions](deployment.md) for 3 hours at 120-second cadence (91 points), converts it to ITRS, injects Gaussian noise (`10 m` position / `0.1 m/s` velocity, seed `20261026`), corrupts 3 rows as `invalid`, filters `status == valid` (leaving 59 fit observations over `0–7,200 s` and 29 holdout observations over `7,320–10,800 s`), and prints both observation errors and errors vs. the noiseless truth reference.
 
-Astropy converts the reference from TEME to ITRS **with velocity differentials and observation times**. Seed `20261026` adds independent Gaussian errors: 10 m per position component and 0.1 m/s per velocity component. A few authored rows are marked `invalid` and given a position outlier, then rejected by the declared `status == valid` filter. These are teaching fixtures, not receiver failure-rate statistics. Independent position/velocity noise also does not model the correlations of a real navigation filter.
-
-Default selection fits two hours and withholds the next hour. It can be made explicit:
-
-```bash
-uv run python docs/examples/gps_to_tle.py --simulate --fit-seconds 7200 --holdout-seconds 3600 --cadence 120 --seed 20261026 --method fd --output-dir output/gps-simulated-explicit
-```
-
-The report distinguishes two comparisons:
-
-1. Errors against the retained noisy observations, on fit and holdout intervals.
-2. Errors against the known, noiseless **numerical simulation reference** at the same epochs.
-
-The second reference exists because this is an authored simulation. It is not independent physical truth. Neither result predicts a receiver's flight performance, establishes a general real-GPS residual, or certifies an operational forecast horizon.
-
-### Measured simulated example, 2026-10-26
-
-A local run of the default seeded simulation and finite-difference fit generated 91 rows. The declared status filter rejected three, leaving 59 fit observations and 29 withheld observations. Errors of the **exported and reparsed** TLE against those retained noisy observations were:
+A check run of that seeded simulation with FD produced these **exported TLE** errors against the retained noisy observations:
 
 | Evaluation interval | Samples | Position RMS (m) | Velocity RMS (m/s) |
 | --- | ---: | ---: | ---: |
-| Fit, elapsed 0–7200 s | 59 | 70.842 | 0.207323 |
-| Withheld observations, elapsed 7320–10800 s | 29 | 353.095 | 0.349482 |
+| Fit (`0–7,200 s`) | 59 | 70.842 | 0.207323 |
+| Withheld observations (`7,320–10,800 s`) | 29 | 353.095 | 0.349482 |
 
-These numbers describe this **SIMULATED** case and its stated settings. They are not accuracy targets or evidence of real receiver/flight performance. Your `metrics.json` records the exact observations-based results under `fit` and `holdout`; the separate `simulation_reference` results compare with the noiseless numerical model and answer a different question.
+## Products written to `--output-dir`
 
-## Inspect the products
-
-| File | Purpose |
+| File | Description |
 | --- | --- |
-| `selected_input.feather` | Explicitly status-selected input in its declared input frame |
-| `fit_teme.feather`, `holdout_teme.feather` | Actual converted subsets used for fitting and evaluation |
-| `fitted.tle` | Two exported TLE lines with placeholder identity |
-| `metrics.json` | Counts, selection, input hashes, intervals, versions, driver hash, and post-export errors |
-| `simulated_gps_itrs.feather` | Simulation mode only: noisy input and authored status flags |
-| `simulated_reference_teme.feather` | Simulation mode only: noiseless numerical model reference |
+| `selected_input.feather` | Status-filtered rows in their input frame |
+| `fit_teme.feather`, `holdout_teme.feather` | TEME fit and withheld splits |
+| `fitted.tle` | Two exported TLE lines (update `satnum`/`intldesg` before operational use) |
+| `metrics.json` | Counts, hashes, intervals, package versions, and exported fit/holdout RMS |
+| `simulated_gps_itrs.feather`, `simulated_reference_teme.feather` | Written in `--simulate` mode for inspecting synthetic inputs and truth |
 
-If a run fails, partial products remain for inspection; the driver does not delete or replace prior work. Keep real mission inputs and resulting products in your own appropriate local storage. No Space-Track account or other online service is used by either walkthrough mode. See [fit errors and forecast limits](accuracy.md), [direct fitting](ephemerides.md), and [the fitting model](theory.md) before interpreting the residuals.
+Working directly from raw NovAtel OEM receiver logs? Continue to the [NovAtel EDIE walkthrough](walkthrough-edie.md).

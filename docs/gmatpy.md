@@ -1,29 +1,36 @@
-# Bundled numerical propagation
+# Bundled Numerical Propagation (`gmatpy`)
 
-**gmatpy 0.2.1 is installed with TLE Tailor** and is the default reference-trajectory generator. It bundles the headless native GMAT R2026a engine and its scientific inputs. A separate GMAT installation, build or API path is unnecessary. The [installation guide](installation.md) lists the matching wheel/platform constraints.
-
-For the normal launch-provider workflow, use [deployment elements](deployment.md). For direct API use:
+**`gmatpy 0.2.1`** ships directly with TLE Tailor as a normal dependency, bringing NASA's headless **GMAT R2026a** propagator and its scientific data files cleanly inside Python — no manual GMAT installation, CMake build, or `load_gmat.py` setup needed.
 
 ```python
+import numpy as np
+import tle_tailor
 from tle_tailor.propagation import CartesianState, get_propagator
 
 initial = CartesianState(
-    [7000, 0, 0, 0, 5.3, 5.3], '2024-01-01T00:00:00Z',
-    frame='EarthMJ2000Eq',
+    [7000.0, 0.0, 0.0, 0.0, 5.3, 5.3],
+    "2024-01-01T00:00:00Z",
+    frame="EarthMJ2000Eq",
 )
-samples = get_propagator().propagate(initial, [0, 120, 240])
+samples = get_propagator("gmatpy").propagate(initial, [0, 120, 240])
 ```
 
-This short snippet demonstrates sampling, not enough observations for a fit. Output is UTC/TEME in km and km/s; the existing SGP4 fitters consume `samples.as_fitter_inputs()`. [The complete deployment script](../tle_tailor/examples/scripts/deployment.py) performs propagation, fitting and export.
+*(Three samples are enough to inspect the bridge; pass at least 8 samples spanning a couple of hours before calling `tle_tailor.fit_tle(samples)`.)*
 
-## Frames and model
+## Default physics & force settings
 
-Declare input `EarthMJ2000Eq`, `EarthICRF`, `TEME` or `ITRS`; generic ECI/ECEF labels are not accepted. Epochs need a timezone/UTC offset. Elapsed times are nonnegative SI seconds. The bridge uses the native MJ2000Eq/ICRF transformation and Astropy's velocity-aware GCRS/TEME transformation; GMAT EarthFixed is not silently treated as ITRS.
+Unless you pass custom `forces` or `spacecraft` dicts to `get_propagator("gmatpy", ...)`:
 
-Default forces are EGM96 8×8, Sun/Moon gravity and spherical SRP, with drag off. Default spacecraft mass/areas are 1000 kg and 1 m². Dictionary `forces` and `spacecraft` settings customize them; see [the API guide](propagators.md). Integration accuracy `1e-12` and maximum step 60 seconds retain the existing adapter settings.
+- **Gravity:** EGM96 8×8
+- **Third bodies:** Sun and Moon point-mass perturbations *(Jupiter isn't exposed in standalone `gmatpy` 0.2.1; use the [external `gmat` backend](local_gmat.md) if you need Jupiter)*
+- **Non-conservative forces:** Spherical SRP enabled (`cr=1.8`), atmospheric drag **off** (`f107=150`, `f107a=150`, `kp=3.0` when enabled)
+- **Spacecraft defaults:** `mass_kg=1000.0`, `drag_area_m2=1.0`, `srp_area_m2=1.0`, `cd=2.2`, `cr=1.8`
+- **Integrator:** `accuracy=1e-12`, `max_step_s=60.0`
 
-Scientific inputs are **bundled snapshots**. In this gmatpy release the Earth-orientation snapshot ends at 2026-09-14 and can be extrapolated at reduced fidelity; DE405 covers approximately 1941–2201. The restored SPICE high-precision PCK has a separate June 2026 endpoint, and its ICRF rotation table has gaps. These are not live-updated prediction products. Optional drag uses constant F10.7/F10.7a/Kp, not an automatically fetched weather forecast. See [published gmatpy documentation](https://gmatpy.readthedocs.io/en/latest/) for exact scientific-data and native limits.
+When fitting a small spacecraft or CubeSat in low Earth orbit over more than a couple of orbits, override `forces` (e.g., `degree=70, order=70, drag=True`) and `spacecraft` with your vehicle's actual mass and area — see the [Python API example](api.md#quick-example-deployment-state-to-tle-with-hold-out-check).
 
-Each call starts a fresh trajectory. GMAT has process-global state, so calls are serialized; use multiprocessing `spawn` for parallel jobs. Do not load another GMAT installation/API in the same process. Empty sample grids need no native initialization. UTC leap-second crossings are rejected by the datetime-based fitting bridge.
+## Frames & scientific data caveats
 
-A numerical trajectory and an SGP4 trajectory can differ because their force models differ. TLE Tailor fits the SGP4 model to the chosen reference; it does not replace SGP4 tracking with GMAT. Review [fit errors and limitations](accuracy.md).
+- **Frame conversions:** Inputs in `EarthMJ2000Eq` and `EarthICRF` stay inside GMAT's native frames before conversion to TEME via Astropy's velocity-aware `GCRS → TEME` pipeline. Inputs in `ITRS` use Astropy's velocity-aware `ITRS → TEME` transform rather than GMAT `EarthFixed`.
+- **Static scientific data snapshots:** `gmatpy 0.2.1` ships static Earth-orientation (EOP ending 2026-09-14), DE405 ephemeris (~1941–2201), and SPICE PCK snapshots (see [gmatpy docs](https://gmatpy.readthedocs.io/en/latest/)). Dates beyond the snapshot range extrapolate EOP, and drag uses constant `F10.7`/`Kp` unless you drive dynamic space-weather tables yourself.
+- **Process thread-safety & multiprocessing:** GMAT's underlying native engine maintains process-global state, so calls inside one process are serialized under an internal lock. For parallel propagation across multiple workers, use multiprocessing with `spawn` — and never mix a separate local GMAT C++ binding in the same interpreter process as `gmatpy`.

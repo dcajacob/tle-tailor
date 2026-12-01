@@ -1,57 +1,54 @@
-# Scripts and notebooks
+# Scripts & Notebooks
 
-The example folder is now:
+Every maintained notebook in TLE Tailor is a lightweight wrapper around its Python module under `tle_tailor/examples/scripts/`. That keeps solver changes, CLI tools, and Jupyter notebooks cleanly synchronized in one place.
 
 ```text
 tle_tailor/examples/
-├── scripts/                 Python implementations and shared helpers
-├── notebooks/               notebooks, including script-backed companions
-│   └── maintained/          named maintained workflow companions
-└── workflows.json           shared public workflow inventory
+├── scripts/                 Maintained Python modules and CLI drivers
+├── notebooks/
+│   ├── deployment.ipynb     Starter deployment notebook
+│   └── maintained/          14 script-backed workflow companions
+└── workflows.json           Shared public workflow manifest
 ```
 
-Start with the [deployment example](deployment.md) or [supplied-ephemeris fit](ephemerides.md). The simple deployment notebook is [`notebooks/deployment.ipynb`](../tle_tailor/examples/notebooks/deployment.ipynb); it calls the same implementation as `tle-tailor example`.
+## Running notebooks locally
 
 ```bash
-uv run --group notebooks jupyter lab tle_tailor/examples/notebooks
+uv run --extra all --group notebooks jupyter lab tle_tailor/examples/notebooks
 ```
 
-Select the project Python kernel. Script-backed companions call their named module, with an editable `arguments` list. Most default to `--no-plots`, which saves figures without opening windows; remove it to display them. Generated outputs go to `TLE_TAILOR_OUTPUT_DIR` or `./output`.
+Pick the project Python kernel when Jupyter opens. Each companion calls its underlying script module with an editable `arguments` list (`--no-plots` is enabled by default so notebooks run cleanly headless; drop `--no-plots` if you want interactive Matplotlib windows). Generated plots and metrics default to `./output` (or `$TLE_TAILOR_OUTPUT_DIR`).
 
-Scripts can also run as modules from the installed project environment:
+## Running scripts directly from Python
+
+Use `-m` module syntax from the project environment (which also works cleanly when installed from a wheel outside a checkout):
 
 ```bash
 uv run python -m tle_tailor.examples.scripts.gmat_integration.gmatpy_state_to_tle
 ```
 
-Use `python -m tle_tailor.examples.scripts...`, rather than running a nested file by filesystem path. Installed module invocation works outside the source folder too. The old `tle_tailor.notebooks.*` module locations are replaced by `tle_tailor.examples.scripts.*`.
+For quick CLI entrypoints without browsing module paths, start with `tle-tailor example` ([Deployment predictions](deployment.md)) or `tle-tailor fit-ephemeris` ([GPS & supplied ephemerides](ephemerides.md)).
 
-## Named workflow companions
+## Maintained workflow catalog
 
-The shared manifest inventories 14 older named workflows in addition to the compact deployment/ephemeris commands. Basic EQN and modern OPM examples default to gmatpy reference propagation. COE and basic no-BSTAR examples are SGP4 recovery/validation studies. In all cases the fitted TLE uses SGP4.
+The starter deployment notebook ([`deployment.ipynb`](../tle_tailor/examples/notebooks/deployment.ipynb)) wraps `tle_tailor.examples.scripts.deployment`. The 14 maintained companions map 1-to-1 as follows:
 
-| Companion | Script module | Requirement |
+| Notebook companion | Python module (`python -m ...`) | Input / notes |
 | --- | --- | --- |
-| [TLEFit - COE - FD](../tle_tailor/examples/notebooks/maintained/basic_examples/tlefit_coe_fd.ipynb) | `tle_tailor.examples.scripts.basic_examples.tlefit_coe_fd_script` | Maintained: inline TLE |
-| [TLEFit - COE - JAX](../tle_tailor/examples/notebooks/maintained/basic_examples/tlefit_coe_jax.ipynb) | `tle_tailor.examples.scripts.basic_examples.tlefit_coe_jax_script` | Maintained: inline TLE |
-| [TLEFit - EQN - FD](../tle_tailor/examples/notebooks/maintained/basic_examples/tlefit_eqn_fd.ipynb) | `tle_tailor.examples.scripts.basic_examples.tlefit_eqn_fd_script` | Maintained: inline TLE |
-| [TLEFit - EQN - JAX](../tle_tailor/examples/notebooks/maintained/basic_examples/tlefit_eqn_jax.ipynb) | `tle_tailor.examples.scripts.basic_examples.tlefit_eqn_jax_script` | Maintained: inline TLE |
-| [TLEFit - EQN - No BStar](../tle_tailor/examples/notebooks/maintained/basic_examples/tlefit_eqn_no_bstar.ipynb) | `tle_tailor.examples.scripts.basic_examples.tlefit_eqn_no_bstar_script` | Maintained: inline TLE |
-| [GMAT OPM Prop FD Example](../tle_tailor/examples/notebooks/maintained/gmat_integration/gmat_opm_prop_fd_example.ipynb) | `tle_tailor.examples.scripts.gmat_integration.gmat_opm_prop_fd_example_script` | Maintained: inline state; gmatpy default |
-| [GMAT OPM Prop JAX Example](../tle_tailor/examples/notebooks/maintained/gmat_integration/gmat_opm_prop_jax_example.ipynb) | `tle_tailor.examples.scripts.gmat_integration.gmat_opm_prop_jax_example_script` | Maintained: inline state; gmatpy default |
-| [TLE from GMAT](../tle_tailor/examples/notebooks/maintained/gmat_integration/tle_from_gmat.ipynb) | `tle_tailor.examples.scripts.gmat_integration.tle_from_gmat_script` | Historical: separate legacy API |
-| [TLEFit - EQN - GPS FD - GPS Sat](../tle_tailor/examples/notebooks/maintained/gps_examples/tlefit_eqn_gps_fd.ipynb) | `tle_tailor.examples.scripts.gps_examples.tlefit_eqn_gps_fd_script` | Maintained: source-only ephemeris |
-| [TLEFit - EQN - GPS JAX - GPS Sat match - import](../tle_tailor/examples/notebooks/maintained/gps_examples/tlefit_eqn_gps_jax_match.ipynb) | `tle_tailor.examples.scripts.gps_examples.tlefit_eqn_gps_jax_match_script` | Maintained: source-only ephemeris |
-| [TLEFit - EQN - GPS JAX - GPS Sat](../tle_tailor/examples/notebooks/maintained/gps_examples/tlefit_eqn_gps_jax.ipynb) | `tle_tailor.examples.scripts.gps_examples.tlefit_eqn_gps_jax_script` | Maintained: source-only ephemeris |
-| [TLEFit - EQN - GPS - GPS Sat - No BSTAR](../tle_tailor/examples/notebooks/maintained/gps_examples/tlefit_eqn_gps_no_bstar.ipynb) | `tle_tailor.examples.scripts.gps_examples.tlefit_eqn_gps_no_bstar_script` | Source ephemeris; ~130 m fit accepted, long-hold-out limits apply |
-| [TLEFit - EQN - GPS FD - Icesat](../tle_tailor/examples/notebooks/maintained/icesat_examples/tlefit_eqn_gps_fd_icesat.ipynb) | `tle_tailor.examples.scripts.icesat_examples.tlefit_eqn_gps_fd_icesat_script` | Maintained: source-only ephemeris |
-| [TLEFit - EQN - GPS JAX - Icesat](../tle_tailor/examples/notebooks/maintained/icesat_examples/tlefit_eqn_gps_jax_icesat.ipynb) | `tle_tailor.examples.scripts.icesat_examples.tlefit_eqn_gps_jax_icesat_script` | Maintained: source-only ephemeris |
+| [TLEFit - COE - FD](../tle_tailor/examples/notebooks/maintained/basic_examples/tlefit_coe_fd.ipynb) | `tle_tailor.examples.scripts.basic_examples.tlefit_coe_fd_script` | Inline TLE (COE + FD proof-of-concept) |
+| [TLEFit - COE - JAX](../tle_tailor/examples/notebooks/maintained/basic_examples/tlefit_coe_jax.ipynb) | `tle_tailor.examples.scripts.basic_examples.tlefit_coe_jax_script` | Inline TLE (COE + JAX proof-of-concept) |
+| [TLEFit - EQN - FD](../tle_tailor/examples/notebooks/maintained/basic_examples/tlefit_eqn_fd.ipynb) | `tle_tailor.examples.scripts.basic_examples.tlefit_eqn_fd_script` | Inline TLE (GMAT/SGP4 default + FD) |
+| [TLEFit - EQN - JAX](../tle_tailor/examples/notebooks/maintained/basic_examples/tlefit_eqn_jax.ipynb) | `tle_tailor.examples.scripts.basic_examples.tlefit_eqn_jax_script` | Inline TLE (GMAT/SGP4 default + JAX) |
+| [TLEFit - EQN - No BStar](../tle_tailor/examples/notebooks/maintained/basic_examples/tlefit_eqn_no_bstar.ipynb) | `tle_tailor.examples.scripts.basic_examples.tlefit_eqn_no_bstar_script` | Inline TLE (fixed-B* validation case) |
+| [GMAT OPM Prop FD Example](../tle_tailor/examples/notebooks/maintained/gmat_integration/gmat_opm_prop_fd_example.ipynb) | `tle_tailor.examples.scripts.gmat_integration.gmat_opm_prop_fd_example_script` | Inline ITRS OPM state + `gmatpy` (FD) |
+| [GMAT OPM Prop JAX Example](../tle_tailor/examples/notebooks/maintained/gmat_integration/gmat_opm_prop_jax_example.ipynb) | `tle_tailor.examples.scripts.gmat_integration.gmat_opm_prop_jax_example_script` | Inline ITRS OPM state + `gmatpy` (JAX) |
+| [TLE from GMAT](../tle_tailor/examples/notebooks/maintained/gmat_integration/tle_from_gmat.ipynb) | `tle_tailor.examples.scripts.gmat_integration.tle_from_gmat_script` | Legacy external GMAT API (`GMAT_API_PATH`) |
+| [TLEFit - EQN - GPS FD - GPS Sat](../tle_tailor/examples/notebooks/maintained/gps_examples/tlefit_eqn_gps_fd.ipynb) | `tle_tailor.examples.scripts.gps_examples.tlefit_eqn_gps_fd_script` | Caller/checkout ephemeris (`gpsd6n22short.fth`) |
+| [TLEFit - EQN - GPS JAX - GPS Sat match - import](../tle_tailor/examples/notebooks/maintained/gps_examples/tlefit_eqn_gps_jax_match.ipynb) | `tle_tailor.examples.scripts.gps_examples.tlefit_eqn_gps_jax_match_script` | Caller/checkout ephemeris |
+| [TLEFit - EQN - GPS JAX - GPS Sat](../tle_tailor/examples/notebooks/maintained/gps_examples/tlefit_eqn_gps_jax.ipynb) | `tle_tailor.examples.scripts.gps_examples.tlefit_eqn_gps_jax_script` | Caller/checkout ephemeris |
+| [TLEFit - EQN - GPS - GPS Sat - No BSTAR](../tle_tailor/examples/notebooks/maintained/gps_examples/tlefit_eqn_gps_no_bstar.ipynb) | `tle_tailor.examples.scripts.gps_examples.tlefit_eqn_gps_no_bstar_script` | Caller/checkout ephemeris (~130 m fit / 53d holdout limits) |
+| [TLEFit - EQN - GPS FD - Icesat](../tle_tailor/examples/notebooks/maintained/icesat_examples/tlefit_eqn_gps_fd_icesat.ipynb) | `tle_tailor.examples.scripts.icesat_examples.tlefit_eqn_gps_fd_icesat_script` | Caller/checkout ephemeris (`icesat.fth`) |
+| [TLEFit - EQN - GPS JAX - Icesat](../tle_tailor/examples/notebooks/maintained/icesat_examples/tlefit_eqn_gps_jax_icesat.ipynb) | `tle_tailor.examples.scripts.icesat_examples.tlefit_eqn_gps_jax_icesat_script` | Caller/checkout ephemeris (`icesat.fth`) |
 
-
-## Inputs and historical studies
-
-GPS/ICESat scripts need caller-owned ephemerides, excluded from packages. Existing studies use `TLE_TAILOR_DATA_DIR` with an `ephemeris/<filename>` layout; the new generic [ephemeris command](ephemerides.md) takes an explicit file. The retained GPS fixed-BSTAR fit is about 130 m RMS; its long-hold-out limit is separate, as explained in [accuracy](accuracy.md).
-
-Original research notebooks are retained separately from the maintained companions. Their extra studies may require source-only data, catalogs, research dependencies or an external GMAT API. Installing notebook support does not make every historical study runnable. Local mission data and proprietary workflows are not public examples.
-
-Shared input assets use the existing `tle_tailor/data` directory or an external `TLE_TAILOR_DATA_DIR`; BSP copies are consolidated at `data/spice/de421.bsp`. Three distinct historical GMAT assets live under `data/examples/gmat_integration`, without overwriting same-named ephemerides. Inputs are not generated-output locations. Historical notebook recovery checkpoints remain local and unchanged.
+!!! note "Source-only ephemerides & historical research notebooks"
+    Historical ephemeris tables, `de421.bsp`, and exploratory research notebooks live in the source checkout (via `TLE_TAILOR_DATA_DIR` / `tle_tailor/data/`) and are excluded from built wheels to keep distributions lean and cleanly licensed. For external ephemeris data without touching package folders, use `tle-tailor fit-ephemeris` or set `TLE_TAILOR_DATA_DIR`.

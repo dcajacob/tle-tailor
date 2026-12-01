@@ -1,25 +1,53 @@
-# Fit supplied ephemerides
+# GPS & Supplied Ephemerides
 
-Use this path when the reference trajectory already exists. No GMAT reference propagation or Space-Track login is needed:
+If you already have a spacecraft trajectory — from an onboard GPS receiver, flight dynamics orbit determination, or another propagator — fit it directly with `tle-tailor fit-ephemeris` or `tle_tailor.fit_tle`. There is no reason to re-propagate an orbit you already measured.
 
-```bash
-uv run tle-tailor fit-ephemeris my-orbit.fth --frame TEME --output fitted.tle
-```
+=== "CLI"
 
-The input is an Apache Feather table (`.fth` or `.feather`) with these columns:
+    ```bash
+    uv run tle-tailor fit-ephemeris my-orbit.fth --frame ITRS --output fitted.tle
+    ```
 
-| Column | Meaning |
+=== "Python"
+
+    ```python
+    import tle_tailor
+    from tle_tailor.examples.scripts.ephemeris_to_tle import load_samples
+
+    samples = load_samples("my-orbit.fth", frame="ITRS")
+    result = tle_tailor.fit_tle(samples, method="fd")
+    print("\n".join(result.tle_lines))
+    ```
+
+## Expected Feather schema
+
+The CLI reads an Apache Feather file (`.fth` or `.feather`) containing full 6-state Cartesian vectors and UTC timestamps:
+
+| Column | Required format & units |
 | --- | --- |
-| `timestamp` (or legacy `time`) | Timezone-aware UTC timestamps, strictly increasing and unique |
-| `x`, `y`, `z` | Cartesian position, km |
-| `xdot`, `ydot`, `zdot` | Cartesian velocity, km/s |
+| `timestamp` *(or legacy `time`)* | Timezone-aware **UTC** datetimes, strictly increasing and unique (at least 8 samples) |
+| `x`, `y`, `z` | Cartesian position in **km** |
+| `xdot`, `ydot`, `zdot` | Cartesian velocity in **km/s** |
 
-Declare `--frame TEME` or `--frame ITRS` for both position and velocity. ITRS samples are converted with the velocity-aware Astropy bridge; generic ECI/ECEF labels are not accepted. At least eight finite samples are required. Naive dates, implicit time-scale conversion, duplicates and UTC leap-second crossings are rejected. The program does not convert arbitrary provider file formats or infer missing units.
+If you build trajectories with [`Ephemeris.to_dataframe()`](propagators.md#frames-time-sampling-rules), `df.to_feather("my-orbit.fth")` already writes this exact layout.
 
-A dataframe can be saved with `df.to_feather("my-orbit.fth")`. [`Ephemeris.to_dataframe()`](propagators.md) already returns these labelled columns. For your own provider data, verify its frame, units and UTC conversion before creating the file.
+!!! warning "Watch out for common GPS data traps"
+    - **GPS time is not UTC:** Convert GPS week + seconds-of-week to true UTC explicitly before tagging timestamps as UTC.
+    - **Rotating-frame velocity (`ITRS` / ECEF):** Pass `--frame ITRS` (or `TEME`) matching **both** position and velocity. TLE Tailor uses Astropy's velocity-aware `ITRS → TEME` transform so Earth rotation rate is properly handled. Do not feed generic "ECI/ECEF" files without checking the frame definition, and never rotate position without adjusting velocity.
+    - **Outlier & status filtering:** Bad GPS fixes can pull a least-squares fit wildly off course. Filter on your receiver's solution flags first, and consider keeping the tail end of the arc as a hold-out check (see the [GPS walkthrough](walkthrough-gps.md)).
 
-The entire supplied interval is fitted; choose/subset the input arc first if you need a different interval or a separate hold-out. `--method jax` selects the automatic-differentiation fitter (`tle-tailor[jax]`, with automatic finite-difference fallback on unsupported deep-space/low-perigee/singular regimes). `--fixed-bstar VALUE`, `--epoch-obs INDEX`, `--satnum NUMBER`, and `--intldesg DESIGNATOR` configure fixed drag, TLE epoch sample selection, and output TLE identifiers. Output reports the interval and position/velocity errors after TLE rounding, then writes the two lines to a new file. Existing files are never overwritten.
+## Fitting options
 
-This measures agreement with the supplied ephemeris, not independent physical truth or an unmeasured future interval. See [fit errors and limitations](accuracy.md). For existing GPS/ICESat studies and notebooks, see [examples](workflows.md).
+Both CLI and Python let you tune how the fit runs:
 
-The [GPS walkthrough](walkthrough-gps.md) covers quality filtering and a withheld interval. For supported receiver-log decoding, see the optional [NovAtel EDIE walkthrough](walkthrough-edie.md).
+- `--method jax`: Uses analytical autodiff derivatives (`tle-tailor[jax]`), automatically falling back to central FD if the orbit is deep-space (`period >= 225 min`), very low perigee (`< 220 km`), nearly circular (`e <= 1e-4`), or equatorial.
+- `--fixed-bstar VALUE`: Holds `B*` constant during the solve instead of fitting drag. Useful on short arcs (< 12 h) where drag isn't observable.
+- `--epoch-obs INDEX`: Chooses which sample's timestamp sets the TLE epoch (`0` = start of file; pass `-1` in Python `fit_tle` for end of arc).
+- `--satnum` / `--intldesg`: Assigns the output TLE's NORAD catalog number and international designator.
+- `--output PATH`: Writes the two 69-character lines cleanly to a new file (never overwrites existing files).
+
+## Next steps
+
+- Follow the [GPS ephemeris walkthrough](walkthrough-gps.md) for quality filtering and a hold-out accuracy check.
+- Working with NovAtel OEM `BESTXYZ` logs? See the optional [NovAtel EDIE receiver walkthrough](walkthrough-edie.md).
+- Want to see the retained GPS and ICESat notebook studies? Browse [Scripts & notebooks](workflows.md).

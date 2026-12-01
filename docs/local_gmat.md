@@ -1,126 +1,53 @@
-# Using a separate local GMAT Python API
+# Using an External Local GMAT Installation
 
-Select `--propagator gmat` when you already have a compatible GMAT distribution
-and its Python API. This optional backend runs the original API in a fresh
-subprocess and returns the same UTC/TEME `Ephemeris` used by the other
-[propagators](propagators.md). TLE Tailor's fitter stays in its main Python
-process. The bundled [GMAT Py 0.2.1 route](gmatpy.md) uses `--propagator gmatpy`
-and needs no separate installation.
+Most users only ever need the bundled [`gmatpy`](gmatpy.md) backend. However, if you already maintain a local GMAT distribution — for example, to enable **Jupiter gravity**, choose **JGM3**, switch integrators (`PrinceDormand78`), or stay ABI-isolated on a different Python interpreter — select `--propagator gmat` (or `get_propagator("gmat", ...)`).
 
-## Configure the worker
+TLE Tailor spawns your configured GMAT Python API in a clean subprocess worker, collects UTC/EarthICRF states, converts them to TEME in the parent via Astropy, and fits the SGP4 TLE in your main Python 3.14 environment.
 
-Use the project environment described in [installation](installation.md), then
-configure your existing API:
+## Configure your local GMAT API
 
 ```bash
-export GMAT_API_PATH=/absolute/path/to/GMAT-API/api
-export GMAT_PYTHON=/absolute/path/to/compatible/python
+export GMAT_API_PATH=/path/to/GMAT/api      # directory containing load_gmat.py (or the file itself)
+export GMAT_PYTHON=/path/to/gmat-python     # compatible Python binary (omit if same interpreter)
 ```
 
-These are placeholders. `GMAT_API_PATH` identifies the directory containing a
-working `load_gmat.py` (the factory also accepts that loader file itself).
-Choose `GMAT_PYTHON` for the ABI and shared-library requirements of that local
-binding; omit it only when TLE Tailor's current interpreter is compatible.
-A worker can use a different compatible Python version without changing the
-fitter's Python 3.14 environment.
+Or pass `api_path` / `python_executable` explicitly in Python or on the CLI (`--gmat-api-path` / `--gmat-python`). Missing or broken GMAT installations raise an explicit error rather than silently falling back to `gmatpy`.
 
-Keep the local distribution's loader, startup configuration, plugins, libraries
-and scientific inputs configured according to its own API instructions. TLE
-Tailor does not install them, repair startup paths or supply missing local data.
-Set environment variables or explicit backend arguments rather than editing
-installed package configuration or adding application `sys.path` workarounds.
-A missing loader or failed worker raises an error; it does not silently skip
-propagation or select another backend.
+## Usage examples
 
-## Run the public examples
+=== "Python"
 
-Either fitter can use the separate API with the synthetic EarthMJ2000Eq state:
+    ```python
+    from tle_tailor.propagation import CartesianState, get_propagator
 
-```bash
-uv run python -m tle_tailor.examples.scripts.gmat_integration.gmatpy_state_to_tle --propagator gmat --method fd
-uv run python -m tle_tailor.examples.scripts.gmat_integration.gmatpy_state_to_tle --propagator gmat --method jax
-```
+    initial = CartesianState(
+        [7000.0, 0.0, 0.0, 0.0, 5.3, 5.3],
+        "2020-01-01T00:00:00Z",
+        frame="EarthMJ2000Eq",
+    )
+    backend = get_propagator(
+        "gmat",
+        api_path="/path/to/GMAT/api",
+        python_executable="/path/to/gmat-python",
+        forces={"gravity_model": "EGM96", "degree": 70, "sun": True, "moon": True, "jupiter": True, "drag": True},
+        integrator="RungeKutta89",
+    )
+    samples = backend.propagate(initial, [0, 120, 240])
+    ```
 
-Explicit CLI paths take precedence over the environment:
+=== "CLI / Example scripts"
 
-```bash
-uv run python -m tle_tailor.examples.scripts.gmat_integration.gmatpy_state_to_tle --propagator gmat --gmat-api-path /absolute/path/to/GMAT-API/api --gmat-python /absolute/path/to/compatible/python --method fd
-```
+    ```bash
+    # Synthetic deployment example backed by local GMAT
+    uv run python -m tle_tailor.examples.scripts.gmat_integration.gmatpy_state_to_tle \
+      --propagator gmat --method fd
 
-The two maintained OPM-style examples use an inline state declared as ITRS:
+    # Maintained OPM workflows (70x70 EGM96, Sun/Moon/Jupiter, Jacchia-Roberts drag)
+    uv run python -m tle_tailor.examples.scripts.gmat_integration.gmat_opm_prop_fd_example_script \
+      --propagator gmat --no-plots
+    ```
 
-```bash
-uv run python -m tle_tailor.examples.scripts.gmat_integration.gmat_opm_prop_fd_example_script --propagator gmat --no-plots
-uv run python -m tle_tailor.examples.scripts.gmat_integration.gmat_opm_prop_jax_example_script --propagator gmat --no-plots
-```
+`LocalGmatPropagator` supports `gravity_model` (`"EGM96"` up to 360×360 or `"JGM3"` up to 70×70), `sun`, `moon`, `jupiter`, `srp`, `drag` (`f107`, `f107a`, `kp`), `integrator` (`"RungeKutta89"` or `"PrinceDormand78"`), `accuracy` (`1e-12`), `max_step_s` (`60.0`), and worker `timeout_s` (`300.0`).
 
-Their local model uses EGM96 70×70, Sun/Moon/Jupiter gravity, Jacchia–Roberts drag
-with constant F10.7/F10.7a/Kp, a 15 kg spacecraft, 0.087 m² drag area and SRP off.
-The bundled `gmatpy` selection omits Jupiter. The declared input frame and
-scientific data also matter: neither selection asserts trajectory identity with
-an older GMAT EarthFixed mission script. No supplied mission-state authority or
-operational accuracy should be inferred from an inline example.
-
-## Use the shared Python interface
-
-```python
-from tle_tailor.propagation import CartesianState, get_propagator
-
-initial = CartesianState(
-    [7000, 0, 0, 0, 5.3, 5.3], "2020-01-01T00:00:00Z",
-    frame="EarthMJ2000Eq",
-)
-backend = get_propagator(
-    "gmat",
-    api_path="/absolute/path/to/GMAT-API/api",
-    python_executable="/absolute/path/to/compatible/python",
-)
-samples = backend.propagate(initial, [0, 120, 240])
-times, states = samples.as_fitter_inputs()
-```
-
-The generic local defaults are EGM96 8×8, Sun/Moon gravity, spherical SRP, no
-drag, and a 1,000 kg spacecraft with 1 m² drag/SRP areas, `Cd=2.2`, `Cr=1.8`.
-`forces` and `spacecraft` dictionaries override those defaults. Jupiter is a
-local-only optional force, off by default. `integrator` accepts
-`RungeKutta89` (default) or `PrinceDormand78`; `accuracy` and `max_step_s` default
-to `1e-12` and `60`. Set `timeout_s` if the default 300-second worker limit is
-insufficient for a chosen job.
-
-The worker returns EarthICRF states, which the parent converts through Astropy's
-velocity-aware GCRS-to-TEME bridge. Output position/velocity is in km/km/s at UTC
-epochs. Cartesian input frames are `EarthMJ2000Eq`, `EarthICRF`, `TEME` and
-`ITRS`. A `TLEOrbit` is evaluated with SGP4 at its reference epoch before native
-propagation. See [sampling and leap-second rules](propagators.md).
-
-## Script-backed notebooks and historical API code
-
-Generated companions expose an `arguments` list in their dispatch cell. For an
-OPM companion, use `['--propagator', 'gmat', '--no-plots']`. The maintained basic
-EQN scripts also accept `--propagator gmat`; `TLE_TAILOR_PROPAGATOR=gmat` supplies
-their default. This selects the source observations; FD/JAX selects the fitting
-derivatives, and the resulting TLE still propagates with SGP4.
-
-Launch a notebook with the project Python kernel as described in
-[examples](workflows.md).
-Original research notebooks may use different configuration cells and additional
-dependencies. They are preserved source history, without an all-notebooks
-compatibility claim.
-
-Some historical helpers load the separate API directly in the project process.
-For those, `GMAT_PYTHON` does not switch interpreters: the running project Python
-must itself match the binding, and the standalone library must not already be
-loaded in that process. Source-only GMAT mission scripts and caller-owned BSPs
-are additional prerequisites where used; they are not installed by the `gmat`
-extra. Missing API prerequisites are explicit failures before propagation.
-
-The legacy GMAT-to-TLE helper writes to `TLE_TAILOR_OUTPUT_DIR` (default
-`./output`), resolves its native filename and fails if that destination cannot
-be used. It does not probe or fall back to the source/package directory.
-
-## Model and version limits
-
-External engine versions and scientific-data snapshots can differ from bundled
-gmatpy. Matching a short arc or returning a TLE does not establish absolute orbit
-accuracy or identical cross-version integration. See [fit interpretation](accuracy.md)
-and [supported inputs](support.md).
+!!! note "Legacy in-process GMAT scripts"
+    Historical GMAT scripts (such as `tle_from_gmat_script`) import the external GMAT API directly inside the calling process; for those scripts, your active Python interpreter must match your GMAT binding ABI and must not already have `gmatpy` loaded. Output files go to `TLE_TAILOR_OUTPUT_DIR` (or `./output`).

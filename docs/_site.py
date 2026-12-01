@@ -16,11 +16,12 @@ from mkdocs.structure.files import File, Files
 
 
 PUBLIC_PAGES = (
-    "accuracy.md", "deployment.md", "ephemerides.md", "gmatpy.md",
-    "installation.md", "local_gmat.md", "propagators.md", "redistribution.md",
-    "release-notes.md", "spacetrack.md", "support.md", "theory.md", "workflows.md",
-    "walkthrough-deployment.md", "walkthrough-gps.md", "walkthrough-edie.md",
-    "validation-results.md", "performance.md",
+    "accuracy.md", "api.md", "cli.md", "deployment.md", "ephemerides.md",
+    "gmatpy.md", "installation.md", "local_gmat.md", "math-spec.md",
+    "propagators.md", "redistribution.md", "release-notes.md",
+    "spacetrack.md", "support.md", "theory.md", "workflows.md",
+    "walkthrough-deployment.md", "walkthrough-gps.md",
+    "walkthrough-edie.md", "validation-results.md", "performance.md",
 )
 SOURCE_ASSETS = (
     "tle_tailor/examples/scripts/deployment.py",
@@ -33,6 +34,7 @@ OPTIONAL_DRIVERS = (
     "docs/examples/novatel_edie_to_tle.py", "docs/examples/requirements-edie.txt",
 )
 OPTIONAL_SITE_ASSETS = ("docs/assets/validation-results.json", "docs/assets/fitting-performance.json")
+SITE_STATIC_ASSETS = ("docs/javascripts/mathjax.js",)
 PUBLIC_NOTEBOOKS = (
     "tle_tailor/examples/notebooks/deployment.ipynb",
     "tle_tailor/examples/notebooks/maintained/basic_examples/tlefit_coe_fd.ipynb",
@@ -49,10 +51,6 @@ PUBLIC_NOTEBOOKS = (
     "tle_tailor/examples/notebooks/maintained/gps_examples/tlefit_eqn_gps_no_bstar.ipynb",
     "tle_tailor/examples/notebooks/maintained/icesat_examples/tlefit_eqn_gps_fd_icesat.ipynb",
     "tle_tailor/examples/notebooks/maintained/icesat_examples/tlefit_eqn_gps_jax_icesat.ipynb",
-)
-PREVIEW_BANNER = (
-    "> **Upcoming release preview:** Commands on this site require the unreleased "
-    "**0.2.0 source**. Public `main` and PyPI do not provide these unreleased APIs.\n\n"
 )
 _ORIGINS: dict[str, str] = {}
 _DESTINATIONS: dict[str, str] = {}
@@ -128,6 +126,12 @@ def on_files(files: Files, config, **kwargs) -> Files:
             destination = source.removeprefix("docs/")
             selected.append(File.generated(config, destination, content=content))
             _DESTINATIONS[source] = destination
+    for source in SITE_STATIC_ASSETS:
+        if (root / source).exists():
+            content = _read_public(root, source)
+            destination = source.removeprefix("docs/")
+            selected.append(File.generated(config, destination, content=content))
+            _DESTINATIONS[source] = destination
     # MkDocs adds theme/search resources before this event. Re-add those from
     # the installed theme after filtering repository files so CSS and JS remain
     # available without allowing arbitrary docs/ files into the site.
@@ -164,7 +168,7 @@ def on_page_markdown(markdown: str, page, config, **kwargs) -> str:
     def replace(match):
         return match["before"] + _rewrite_target(match["target"], origin, uri) + match.groupdict().get("after", "")
 
-    blocks = re.split(r"(^ {0,3}(?:`{3,}|~{3,})[^\n]*\n.*?^ {0,3}(?:`{3,}|~{3,})\s*$)", markdown, flags=re.MULTILINE | re.DOTALL)
+    blocks = re.split(r"(^ *(?:`{3,}|~{3,})[^\n]*\n.*?^ *(?:`{3,}|~{3,})\s*$)", markdown, flags=re.MULTILINE | re.DOTALL)
     for index in range(0, len(blocks), 2):
         # A link label may itself contain inline code. Protect only link syntax
         # entirely inside a code span, not a surrounding Markdown link.
@@ -176,4 +180,4 @@ def on_page_markdown(markdown: str, page, config, **kwargs) -> str:
             return replace(match)
 
         blocks[index] = _REFERENCE_LINK.sub(replace, _INLINE_LINK.sub(inline_replace, blocks[index]))
-    return PREVIEW_BANNER + "".join(blocks)
+    return "".join(blocks)

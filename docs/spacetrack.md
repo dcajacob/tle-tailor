@@ -1,23 +1,50 @@
-# Optional Space-Track lookup
+# Optional Space-Track Lookup
 
-The deployment and supplied-ephemeris workflows run without Space-Track. Installing the optional `[spacetrack]` extra (`pip install 'tle-tailor[spacetrack]'` or `uv sync --extra spacetrack`) enables retrieving the latest TLE using your own account:
+Deployment and ephemeris fitting run 100% offline. If you also want to pull current catalog TLEs from Space-Track.org for comparison or bootstrapping, install the `[spacetrack]` extra:
 
-```bash
-uv run tle-tailor spacetrack --norad-id 25544
-```
+=== "uv"
 
-The terminal prompts for your username and a **hidden password**. It makes the requested online lookup and prints the validated two TLE lines. Credentials stay in memory for this command: they are not saved automatically or taken from command arguments, shell history, notebook cells or saved credentials. The default interactive path ignores existing environment/file credentials. Cancellation, unavailable hidden input and service failures produce a short error without credential values.
+    ```bash
+    uv sync --extra spacetrack
+    uv run tle-tailor spacetrack --norad-id 25544
+    ```
 
-This is an optional catalog lookup, not orbit determination or confirmation of a prelaunch object. Do not place passwords in commands or notebooks.
+=== "pip"
 
-## Existing automated configuration
+    ```bash
+    pip install 'tle-tailor[spacetrack]'
+    tle-tailor spacetrack --norad-id 25544
+    ```
+
+By default, `tle-tailor spacetrack` asks for your username and a **hidden password** directly in the terminal, keeps them in memory for that lookup only, checksum-validates the response, and prints the two TLE lines without saving credentials to disk or reading shell history.
+
+## Automated & non-interactive lookups
+
+For scripts or workflows that already manage credentials via environment variables (`SPACETRACK_USER` / `SPACETRACK_PWD`) or a private `.env` file:
 
 ```bash
 uv run tle-tailor spacetrack --norad-id 25544 --non-interactive
 ```
 
-This explicitly uses the existing `SPACETRACK_USER`/`SPACETRACK_PWD` environment or private `.env` configuration without prompting. A secret manager can supply the environment. `TLE_TAILOR_ENV_FILE` or the Python helper's `env_file` selects an existing private file. Missing credentials fail; values and underlying service errors are not printed.
+To save credentials cleanly into a locked-down (`0600` on POSIX) `.env` file, run:
 
-The older `tle-tailor-login` command remains available for users who explicitly want to save a private plaintext `.env`; it is not run by the new command. On POSIX it writes owner-only permissions, preserves unrelated entries and never accepts a password argument. `tle-tailor-login --check` checks local configuration without logging in. Never include credential files when sharing the project.
+```bash
+# Prompts once and writes .env with owner-only permissions
+uv run tle-tailor-login
 
-For a notebook or Python program, `get_spacetrack_client()` retains its established environment/file/hidden-prompt behavior; `prompt=False` disables prompting. `prompt_spacetrack_client()` always requests fresh in-memory credentials. `clear_spacetrack_session()` clears the older helper's in-memory cache. Avoid printing client objects or credential values.
+# Verify local setup without hitting the network
+uv run tle-tailor-login --check
+```
+
+Set `TLE_TAILOR_ENV_FILE` (or pass `--env-file PATH`) if you keep your `.env` outside the project root.
+
+## Python helpers
+
+From Python or notebooks (`tle_tailor.spacetrack_auth`):
+
+- `prompt_spacetrack_client()` — prompts interactively in memory (ignores `.env` and environment variables).
+- `get_spacetrack_client(env_file=None, *, prompt=True)` — reads `SPACETRACK_USER` / `SPACETRACK_PWD` from the environment or `.env`, prompting only if missing and `prompt=True`.
+- `clear_spacetrack_session()` — discards the cached in-memory client.
+
+!!! warning "Keep credentials private"
+    Never commit `.env` files, paste passwords into notebooks, or print `SpaceTrackClient` objects in shared logs.

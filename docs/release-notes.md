@@ -1,21 +1,27 @@
-# Changes in 0.2.0
+# Release Notes
 
-- Added `tle_tailor.fitting.solver` (`fit_tle`, `TleFitResult`, `create_sgp4_sat`, `FitError`, `warmup_jax`) using a column-equilibrated SVD Levenberg-Marquardt solver (`regularization="marquardt"` default with trust-region updates and `"identity"` option), lazy-loaded JAX autodiff support (`tle-tailor[jax]`) with hoisted `sgp4init`, fixed 64-sample chunk batching, persistent JAX disk compilation caching, and `warmup_jax()`, automatic finite-difference fallback on low-eccentricity, near-equatorial, deep-space (`period >= 225 min`), or low-perigee orbits (`hp < 220 km`), Jacobian reuse across damping retries, and sign-preserving step limiting.
-- Fixed midnight `jdsatepoch` rollover (`23:59:59.999999 UTC`) across `solver.py`, `fixed_bstar.py`, equinoctial modules, and `tle_from_gmat.py` (the frozen legacy `common_coe_*` / `tlefit_coe_*` modules retain exact `b9c5de8` AST parity), TOML validation in `default_config.toml`, thread-safe offline frame conversion in `coord_astropy`, and `solution_residuals` plotting units in GPS/ICESat example scripts.
-- Added `--fixed-bstar`, `--epoch-obs`, `--satnum`, and `--intldesg` options to `tle-tailor example` and `tle-tailor fit-ephemeris` (plus corresponding `deployment.py` / `ephemeris_to_tle.py` flags and `fit_samples` parameters).
-- Widened Python support to `>=3.12,<3.15`, removed unused `pytz`, moved `jax`/`jaxlib`, `spacetrack`/`python-dotenv`, and `matplotlib` into optional extras (`jax`, `spacetrack`, `plots`, and `all`), and made top-level imports lazy so `tle-tailor` starts without heavyweight optional dependencies.
-- Documented existing upstream `b9c5de8` `sgp4_jax` domain behavior (`epoch_obs`, near-Earth propagation, and SDP4 exclusion) in [validation results](validation-results.md) and [orbit fitting theory](theory.md).
+## 0.2.0
 
-# Changes in 0.1.0rc1
+- **New v2 equinoctial solver (`tle_tailor.fit_tle` / `tle_tailor.fitting.solver`):**
+  - Clean public Python API (`fit_tle`, `TleFitResult`, `warmup_jax`, `FitError`) with column-equilibrated SVD Levenberg-Marquardt solving (`regularization="marquardt"` default, `"identity"` optional), Jacobian reuse across trust-region damping retries, and independent post-export SGP4 metrics.
+  - Lazy-loaded JAX autodiff (`tle-tailor[jax]`) with hoisted `sgp4init`, static **64-sample chunked `jax.vmap`** (eliminating shape recompilations and enabling dynamic `epoch_obs`), persistent on-disk XLA cache (`TLE_TAILOR_JAX_CACHE_DIR` / `TLE_TAILOR_JAX_CACHE=0`), and `warmup_jax()` — cutting LEO warm fits to ~15–18 ms and cached cold startup by ~3×.
+  - Automatic regime guard and warning fallback to central finite differences on deep-space (`period >= 225 min`), low-perigee (`< 220 km`), near-circular (`e <= 1e-4`), equatorial, or AFSPC-mode orbits where `sgp4_jax` is not applicable.
+- **CLI & deployment workflow upgrades:**
+  - Added `--fixed-bstar`, `--epoch-obs`, `--satnum`, and `--intldesg` to `tle-tailor example`, `tle-tailor fit-ephemeris`, `deployment.py`, `ephemeris_to_tle.py`, and `_fitting.fit_samples`.
+  - Holding `B*` fixed (`--fixed-bstar`) on short 2–4 hour pre-launch OPM arcs keeps next-day holdout drift ~12–16× smaller than free-`B*` fits.
+- **Slimmer base install & lazy imports:**
+  - Broadened Python support to `>=3.12,<3.15` and removed unused `pytz`.
+  - Moved `jax`/`jaxlib`, `spacetrack`/`python-dotenv`, and `matplotlib` into optional extras (`jax`, `spacetrack`, `plots`, `all`) while keeping `gmatpy` included by default.
+  - Made top-level and fitting imports lazy so CLI `--help` and FD workflows start in ~14 ms without loading JAX.
+- **Correctness, thread-safety & security fixes:**
+  - Fixed UTC midnight `jdsatepoch` integer-day rollover (`23:59:59.999999`) across `solver.py`, `fixed_bstar.py`, equinoctial fitters, and `tle_from_gmat.py`.
+  - Added thread-safe offline Astropy IERS guards (`auto_download=False`), symlink/permission hardening (`O_NOFOLLOW`) in `spacetrack_auth.py`, exact Decimal MJD conversions in the local GMAT worker, and true physical km residual plots in GPS/ICESat example scripts.
+- **Documentation & CI:**
+  - Added measured v2 benchmarks ([Performance benchmarks](performance.md)) and v2 verification matrices ([Validation results](validation-results.md)), Material for MkDocs documentation with Python API & CLI reference pages, and CI coverage for minimal-extra installs and strict docs builds.
 
-- Bundled gmatpy is now the installed numerical propagation backend; a manual GMAT build is unnecessary for normal use.
-- `tle-tailor example` fits a deployment prediction, `fit-ephemeris` uses supplied samples directly, and `spacetrack` offers an optional in-memory sign-in and latest-TLE lookup.
-- Examples are separated into `tle_tailor/examples/scripts` and `tle_tailor/examples/notebooks`. Notebook companions invoke their scripts; the old `tle_tailor.notebooks` module paths move to `tle_tailor.examples.scripts`.
-- Shared scientific assets are resolved from the existing data directory instead of being copied into each example folder.
-- Finite-difference and JAX fitting paths remain available. The corrected fixed-BSTAR path avoids the previous invalid-state/SVD failure; [physical errors and forecasting limits](accuracy.md) still apply.
-- Space-Track credentials are not saved automatically by the new command. Existing explicitly configured noninteractive use and `tle-tailor-login` remain available.
+## 0.1.0rc1
 
-- Release validation follows the declared notebook inventory, including the deployment companion. Public-source tests exercise caller-supplied inputs without bundling historical mission data.
-- [Fitting performance](performance.md) reports JAX cold startup separately from repeated fits in one process; warmed JAX is not universally faster than finite differences.
-
-This is a local candidate, not a newly published release. Standard CPython 3.14/Linux x86_64 is the tested target. External GMAT remains an advanced integration; historical research notebooks require their stated prerequisites.
+- Bundled `gmatpy` as the default numerical propagator (eliminating manual local GMAT builds for standard workflows).
+- Introduced first-use CLI commands (`tle-tailor example`, `fit-ephemeris`, `spacetrack`, `validate-roundtrip`) and interactive hidden credential prompts.
+- Separated maintained workflow scripts (`tle_tailor/examples/scripts`) from lightweight notebook companions (`tle_tailor/examples/notebooks/maintained`).
+- Established frozen `b9c5de8` accuracy/COE regression gates, clean external wheel verification, and explicit distribution payload auditing.

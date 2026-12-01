@@ -1,18 +1,22 @@
-# Supported inputs and limits
+# Support & Platform Matrix
 
-The current tested target is standard CPython 3.12–3.14 (locally verified on CPython 3.14/Linux x86_64) with published gmatpy 0.2.1. Other dependency wheel platforms do not automatically inherit TLE Tailor qualification. Optional capabilities (`[jax]`, `[spacetrack]`, `[plots]`, or `[all]`) require installing the corresponding extra. See [installation](installation.md).
+TLE Tailor targets **standard CPython 3.12–3.14** and is tested and qualified primarily on **Linux x86_64** with `gmatpy==0.2.1`. Optional features (`[jax]`, `[spacetrack]`, `[plots]`, `[all]`) require installing their corresponding extra — see [Installation](installation.md).
 
-| Workflow | Required inputs |
-| --- | --- |
-| Deployment example | Declared UTC/EarthMJ2000Eq osculating Keplerian elements; bundled gmatpy generates the trajectory |
-| Supplied ephemeris fit | Caller-owned UTC Cartesian Feather table, declared TEME/ITRS and km/km/s |
-| Public notebook companions | Same inputs as their maintained scripts; notebook dependencies |
-| Space-Track lookup | User's account and network, requested explicitly |
-| SGP4 round-trip validation | Synthetic inline TLE; no external data or account |
-| External GMAT examples | Separately configured API, compatible interpreter and any named local inputs |
+*(While `gmatpy` also publishes binary wheels on PyPI for Linux ARM64 and macOS 11+, full TLE Tailor test runs and accuracy gates are currently executed on Linux x86_64. Windows, PyPy, free-threaded Python, and Python versions outside 3.12–3.14 are not supported.)*
 
-Fitting always uses an SGP4 model. gmatpy is the default numerical reference generator; SGP4 reference generation is primarily an internal consistency/round-trip check. Existing ephemerides need no numerical propagation.
+## What each workflow needs
 
-A returned TLE or small weighted sigma is not an operational accuracy guarantee. Inspect physical errors over the intended interval and a separate hold-out if forecasting matters. Long arcs, GEO/HEO, degeneracies and reference/model uncertainties can limit fits. The retained GPS case has about 130 m fit RMS and about 18.8 km RMS on a roughly 53-day hold-out; these are distinct results, not general performance promises. See [accuracy](accuracy.md) and [theory](theory.md).
+| Workflow | Reference source | Extra dependencies / setup |
+| --- | --- | --- |
+| Deployment prediction (`tle-tailor example`) | Bundled `gmatpy` | None beyond base install |
+| Supplied ephemeris (`tle-tailor fit-ephemeris`) | Your Feather table (`TEME` / `ITRS`, `km` & `km/s`) | None beyond base install (`[jax]` optional) |
+| Maintained notebooks | Same maintained scripts under `tle_tailor/examples/` | `--group notebooks` (+ extras if used) |
+| Space-Track lookup (`tle-tailor spacetrack`) | Space-Track.org | `[spacetrack]` extra + your Space-Track account |
+| SGP4 round-trip check (`validate-roundtrip`) | Inline SGP4 TLE | None beyond base install |
+| External GMAT (`--propagator gmat`) | Local GMAT C++ Python API | Compatible external GMAT + `GMAT_API_PATH` / `GMAT_PYTHON` |
 
-Only named public scripts/companions are supported examples. Original research notebooks and external mission datasets can require additional prerequisites. Default usage does not need a local GMAT installation, historical ephemeris files, private mission data or credentials.
+## Practical guidance
+
+- **Choosing between FD and JAX:** Start with `method="fd"` for single fits or deep-space/circular orbits — it takes ~10–35 ms once imported and works everywhere. Use `method="jax"` (after `[jax]`) when running many near-Earth fits in one process or warming up a disk cache via `tle_tailor.warmup_jax()`.
+- **Evaluating products:** Always look at physical position/velocity RMS over your target window — and hold back a future interval if you care about multi-hour or multi-day extrapolation (see [Interpreting accuracy & limits](accuracy.md)).
+- **Research & historical notebooks:** Only the 14 maintained workflow companions (and `deployment.ipynb`) are part of the automated release gate. Older exploratory notebooks remain preserved in the repository for reference and may expect extra local data or external GMAT installations.

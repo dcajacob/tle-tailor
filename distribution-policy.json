@@ -97,6 +97,7 @@
     "docs/examples/gps_to_tle.py",
     "docs/examples/novatel_edie_to_tle.py",
     "docs/examples/requirements-edie.txt",
+    "docs/javascripts/mathjax.js",
     "docs/requirements.txt",
     "licenses/python-sgp4-MIT.txt",
     "mkdocs.yml",
