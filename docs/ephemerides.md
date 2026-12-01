@@ -46,6 +46,27 @@ Both CLI and Python let you tune how the fit runs:
 - `--satnum` / `--intldesg`: Assigns the output TLE's NORAD catalog number and international designator.
 - `--output PATH`: Writes the two 69-character lines cleanly to a new file (never overwrites existing files).
 
+## Modified ITC (`MEME` / SpaceX Starlink) ephemerides
+
+Public Starlink operational ephemerides (via SpaceX or Space-Track) use the Modified ITC text format: a key-value header (`created`, `ephemeris_start`, `ephemeris_stop`, `step_size`, `ephemeris_source`, covariance frame such as `UVW`) followed by `YYYYDDDHHMMSS.SSS x y z vx vy vz` states and optional 21 lower-triangular covariance entries per epoch.
+
+```python
+import tle_tailor
+from tle_tailor.propagation import load_modified_itc, read_modified_itc
+
+# Load states directly as a TEME Ephemeris (frame="MEME" bridges EarthMJ2000Eq -> EarthICRF -> GCRS -> TEME)
+samples = load_modified_itc("MEME_46059_STARLINK-1570.txt", frame="MEME", stride=5)
+result = tle_tailor.fit_tle(samples, method="fd", satnum=46059)
+
+# Or inspect header metadata and unpacked (N, 6, 6) covariance alongside the Ephemeris
+full = read_modified_itc("MEME_46059_STARLINK-1570.txt", frame="MEME", stride=15, include_covariance=True)
+print(full.metadata["ephemeris_source"], full.covariance_frame, full.covariance.shape)
+```
+
+- Supported input frames: `"MEME"` (default, canonicalized to `"EarthMJ2000Eq"`), `"EarthMJ2000Eq"`, `"EarthICRF"`, `"TEME"`, and `"ITRS"`.
+- Filter before coordinate conversion with `start`, `stop` (aware UTC timestamps or ISO strings), and `stride` (`int >= 1`).
+- **Actively thrusting satellites:** On passive-decay arcs, SGP4 / [SGP4-XP](sgp4-xp.md) can fit multi-hour Starlink ephemerides accurately. On actively station-keeping satellites executing periodic Hall-thruster orbit raises, any zero-thrust GP/SGP4 model hits an irreducible thrust floor across maneuver intervals.
+
 ## Next steps
 
 - Follow the [GPS ephemeris walkthrough](walkthrough-gps.md) for quality filtering and a hold-out accuracy check.

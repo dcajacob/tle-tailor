@@ -90,6 +90,7 @@ nav:
       - Propagators & frames: propagators.md
       - Bundled GMAT (gmatpy): gmatpy.md
       - External local GMAT: local_gmat.md
+      - SGP4-XP (Type 4): sgp4-xp.md
       - Theory & solver internals: theory.md
       - Mathematical specification: math-spec.md
   - Validation:

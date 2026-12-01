@@ -64,8 +64,14 @@ tle_tailor.fit_tle(
     states=None,
     *,
     method="fd",
+    model="sgp4",
     fixed_bstar=None,
     initial_bstar=1e-6,
+    fixed_bterm=None,
+    initial_bterm=None,
+    fixed_agom=None,
+    initial_agom=0.01,
+    sgp4_xp_lib_path=None,
     epoch_obs=0,
     central_diff=True,
     max_iter=35,
@@ -89,7 +95,7 @@ tle_tailor.fit_tle(
 ) -> TleFitResult
 ```
 
-Fits an SGP4 TLE in equinoctial mean elements (`[a, ke, he, le, pe, qe]` plus optional `bstar`) to TEME position/velocity observations in km and km/s.
+Fits an SGP4 or SGP4-XP (`ephemeris_type=4`) TLE in equinoctial mean elements (`[a, ke, he, le, pe, qe]` plus `bstar` for `sgp4`, or `[bterm, agom]` for `sgp4-xp`) to TEME position/velocity observations in km and km/s.
 
 #### Inputs & selection
 
@@ -105,9 +111,15 @@ Fits an SGP4 TLE in equinoctial mean elements (`[a, ke, he, le, pe, qe]` plus op
 
 | Parameter | Default | Description |
 | --- | --- | --- |
-| `method` | `"fd"` | `"fd"` for central/forward finite differences (always available), or `"jax"` for analytical JAX forward-mode autodiff (`tle-tailor[jax]`). |
-| `fixed_bstar` | `None` | When set to a float, holds SGP4 `B*` constant and solves the 6 equinoctial elements only. Recommended (`~1e-4`) on short 2–4 h launch arcs. |
-| `initial_bstar` | `1e-6` | Seed value for free-`B*` solves. |
+| `method` | `"fd"` | `"fd"` for central/forward finite differences (always available), or `"jax"` for analytical JAX forward-mode autodiff (`tle-tailor[jax]`; falls back to FD when `model="sgp4-xp"`). |
+| `model` | `"sgp4"` | `"sgp4"` (Type 0/2) or `"sgp4-xp"` (Type 4 via external USSF `Sgp4Prop` binaries). |
+| `fixed_bstar` | `None` | When set to a float (`model="sgp4"` only), holds SGP4 `B*` constant and solves the 6 equinoctial elements only. Recommended (`~1e-4`) on short 2–4 h launch arcs. |
+| `initial_bstar` | `1e-6` | Seed value for free-`B*` solves (`model="sgp4"`). |
+| `fixed_bterm` | `None` | When set to a float in `[-100, 100]` (`model="sgp4-xp"` only), holds SGP4-XP ballistic coefficient `BTERM` ($\mathrm{m^2/kg}$) constant. |
+| `initial_bterm` | `None` | Seed value for free-`BTERM` solves (`model="sgp4-xp"`). `None` auto-seeds `0.0` for perigee altitude $\ge 2000\ \mathrm{km}$ and `0.02` below. |
+| `fixed_agom` | `None` | When set to a float in `[-100, 100]` (`model="sgp4-xp"` only), holds SGP4-XP SRP `AGOM` ($\mathrm{m^2/kg}$) constant. |
+| `initial_agom` | `0.01` | Seed value for free-`AGOM` solves (`model="sgp4-xp"`). |
+| `sgp4_xp_lib_path` | `None` | Path to external USSF `Sgp4Prop` binaries (or root archive directory); falls back to `SGP4_XP_LIB_PATH` / `ASTROSTDS_LIB_PATH`. |
 | `central_diff` | `True` | Use central finite differences (`True`) or forward differences (`False`) when `method="fd"` or falling back. |
 | `max_iter` | `35` | Maximum outer Gauss-Newton / Levenberg-Marquardt iterations. |
 | `max_damping_retries` | `20` | Maximum damping backtracks per iteration (reuses the already-computed Jacobian). |
@@ -138,10 +150,10 @@ Every call to `fit_tle` returns an immutable-style `TleFitResult` dataclass:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `satellite` | `EarthSatellite` | Fitted Skyfield `EarthSatellite` (full double-precision `Satrec` at `.model`). |
-| `tle_lines` | `tuple[str, str]` | Checksummed 69-character TLE lines `(line1, line2)` produced by `sgp4.exporter.export_tle`. |
-| `elements_coe` | `np.ndarray` | Solved `[a_km, e, i_rad, raan_rad, argp_rad, M_rad, bstar]`. |
-| `elements_eqn` | `np.ndarray` | Solved `[a_km, ke, he, le, pe, qe, bstar]`. |
+| `satellite` | `EarthSatellite \| Sgp4XpSatellite` | Fitted Skyfield `EarthSatellite` (`model="sgp4"`) or `Sgp4XpSatellite` (`model="sgp4-xp"`). |
+| `tle_lines` | `tuple[str, str]` | Checksummed 69-character TLE lines `(line1, line2)` produced by `sgp4.exporter.export_tle` (`sgp4`) or USSF `TleGPArrayToLines` (`sgp4-xp`). |
+| `elements_coe` | `np.ndarray` | Solved `[a_km, e, i_rad, raan_rad, argp_rad, M_rad, bstar]` (`sgp4`) or `[..., bterm, agom]` (`sgp4-xp`). |
+| `elements_eqn` | `np.ndarray` | Solved `[a_km, ke, he, le, pe, qe, bstar]` (`sgp4`) or `[..., bterm, agom]` (`sgp4-xp`). |
 | `epoch` | `datetime` | Timezone-aware UTC epoch of the fitted TLE. |
 | `iterations` | `int` | Accepted outer iterations performed. |
 | `converged` | `bool` | Whether a stopping criterion was met cleanly before hitting `max_iter`. |
@@ -149,6 +161,9 @@ Every call to `fit_tle` returns an immutable-style `TleFitResult` dataclass:
 | `method` / `effective_method` | `str` | Requested method vs. actual Jacobian backend used (`"fd"` or `"jax"`). |
 | `fallback_reason` | `str | None` | Populated if `method="jax"` fell back to central FD. |
 | `fixed_bstar` | `float | None` | Held `B*` value when fixed-`B*` mode was used, otherwise `None`. |
+| `model` | `str` | Forward force model used: `"sgp4"` or `"sgp4-xp"`. |
+| `fixed_bterm` / `fixed_agom` | `float \| None` | Held SGP4-XP `BTERM` or `AGOM` value when fixed, otherwise `None`. |
+| `tle_csv` | `str \| None` | USSF Type 4 CSV elset record when `model="sgp4-xp"`, otherwise `None`. |
 | `position_rms_km` / `velocity_rms_km_s` | `float` | Fit-interval RMS of the full-precision `satellite.model` (before TLE line rounding). |
 | `exported_position_rms_km` / `exported_velocity_rms_km_s` | `float` | Fit-interval RMS after exporting and reparsing `tle_lines` — what your tracking partner actually gets. |
 | `weighted_sigma` | `float` | Dimensionless weighted RMS diagnostic (`sqrt(sum(r^2 / var) / dof)`). |
@@ -181,18 +196,22 @@ Raised (subclass of `RuntimeError`) when the initial state is degenerate/non-ell
 All propagation primitives live under `tle_tailor.propagation` (see [Propagators & frames](propagators.md) for usage patterns and frame rules):
 
 - `CartesianState(state, epoch, frame="TEME")` & `CartesianState.from_vectors(position, velocity, epoch, *, frame="TEME")` — validated 6-state in `km` / `km/s` at an aware UTC epoch (`"TEME"`, `"ITRS"`, `"EarthMJ2000Eq"`, or `"EarthICRF"`).
-- `TLEOrbit.from_lines(line1, line2, *, epoch=None)` & `TLEOrbit(satellite, epoch=None)` — validated TLE wrapper with `.to_cartesian()` helper.
+- `TLEOrbit.from_lines(line1, line2, *, epoch=None)` & `TLEOrbit(satellite, epoch=None)` — validated TLE wrapper with `.ephtype` property and `.to_cartesian()` helper (`ephtype == 0/2`).
 - `Ephemeris(timestamps, states, backend, frame="TEME")` — immutable TEME sample container with `.as_fitter_inputs()` and `.to_dataframe()`.
-- `get_propagator(name="gmatpy", **options)` — instantiate `"gmatpy"`, `"sgp4"`, `"gmat"` (external subprocess), or a custom backend without loading native GMAT eagerly.
+- `get_propagator(name="gmatpy", **options)` — instantiate `"gmatpy"`, `"sgp4"`, `"sgp4-xp"`, `"gmat"` (external subprocess), or a custom backend without loading native GMAT eagerly.
 - `propagate(initial, times, *, propagator="gmatpy")` — propagate `initial` at nonnegative, nondecreasing elapsed SI seconds `times` and return a validated `Ephemeris`.
 - `register_propagator(name, factory, *, replace=False)` & `available_propagators()` — plug in a custom propagator implementing `.propagate(initial, times) -> Ephemeris`.
 - `time_grid(epoch, times)` — validate elapsed SI seconds and compute UTC timestamps offline cleanly.
+- `load_modified_itc(path, *, frame="MEME", stride=1, start=None, stop=None)` — load a Modified ITC (`MEME` / SpaceX Starlink) file directly as a TEME `Ephemeris`.
+- `read_modified_itc(path, *, frame="MEME", stride=1, start=None, stop=None, include_covariance=False) -> ModifiedItcEphemeris` — load a Modified ITC file preserving immutable header `metadata`, `source_frame`, `covariance_frame`, and optional `(N, 6, 6)` symmetric `covariance`.
+- `parse_modified_itc_timestamp(token)` *(under `tle_tailor.propagation.modified_itc`)* — parse `YYYYDDDHHMMSS[.fraction]` strings into aware UTC datetimes.
 
 Backends constructed via `get_propagator(...)`:
 
 - `GmatpyPropagator(forces=None, spacecraft=None, accuracy=1e-12, max_step_s=60.0)`
 - `LocalGmatPropagator(api_path=None, python_executable=None, forces=None, spacecraft=None, accuracy=1e-12, max_step_s=60.0, integrator="RungeKutta89", timeout_s=300.0)`
 - `Sgp4Propagator()`
+- `Sgp4XpPropagator(lib_path=None, timeout_s=60.0)` & `Sgp4XpSatellite` *(requires external USSF `Sgp4Prop` binaries)*
 
 ---
 

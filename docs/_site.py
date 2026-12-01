@@ -19,7 +19,7 @@ PUBLIC_PAGES = (
     "accuracy.md", "api.md", "cli.md", "deployment.md", "ephemerides.md",
     "gmatpy.md", "installation.md", "local_gmat.md", "math-spec.md",
     "propagators.md", "redistribution.md", "release-notes.md",
-    "spacetrack.md", "support.md", "theory.md", "workflows.md",
+    "sgp4-xp.md", "spacetrack.md", "support.md", "theory.md", "workflows.md",
     "walkthrough-deployment.md", "walkthrough-gps.md",
     "walkthrough-edie.md", "validation-results.md", "performance.md",
 )

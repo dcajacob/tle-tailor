@@ -10,8 +10,9 @@ That means **the fitted forward model is always SGP4**, even when the reference 
 | Source | Typical use | Initial input |
 | --- | --- | --- |
 | **`gmatpy` (default)** | Pre-launch & deployment predictions | `CartesianState` (osculating) or `TLEOrbit` |
-| **Supplied ephemeris** | Fitting GPS telemetry or external ephemerides | `Ephemeris` / UTC Feather file (`TEME` or `ITRS`) |
+| **Supplied ephemeris** | Fitting GPS telemetry, Modified ITC (`MEME`), or external ephemerides | `Ephemeris` / Feather / Modified ITC (`TEME`, `ITRS`, `MEME`, `EarthICRF`) |
 | **`sgp4`** | Round-trip validation (`validate-roundtrip`) | Existing `TLEOrbit` mean elements |
+| **`sgp4-xp`** | Optional Type 4 SGP4-XP propagation/round-trip (BYOB USSF binaries) | Type 4 `TLEOrbit` or `Sgp4XpSatellite` |
 | **`gmat` (external local API)** | Custom external GMAT plugins, propagators, or Jupiter gravity | `CartesianState` or `TLEOrbit` |
 | **Custom propagator** | Plug in Orekit, Poliastro, or your own force model | Implements `propagate(initial, times) -> Ephemeris` |
 
@@ -61,5 +62,6 @@ Notice `get_propagator(...)` accepts plain Python dicts for `forces` and `spacec
 ## Choosing or registering another backend
 
 - **SGP4 self-check:** `get_propagator("sgp4")` samples a `TLEOrbit` directly with SGP4 (`CartesianState` is rejected since you can't sample an arbitrary state directly with mean-element SGP4). Or run `uv run tle-tailor validate-roundtrip` on the CLI.
+- **SGP4-XP (optional Type 4 binaries):** `get_propagator("sgp4-xp", lib_path=...)` propagates Type 4 TLEs via user-supplied USSF `Sgp4Prop` binaries, and `tle_tailor.fit_tle(..., model="sgp4-xp")` fits 8-parameter Type 4 TLEs (`BTERM` + `AGOM`). See [SGP4-XP (Type 4)](sgp4-xp.md).
 - **External GMAT worker:** `get_propagator("gmat", api_path=..., python_executable=...)` isolates a local GMAT C++ Python binding in a fresh subprocess. See [External local GMAT](local_gmat.md).
 - **Custom backend:** Implement `propagate(initial, times) -> Ephemeris` returning the exact requested timestamp grid and either pass the instance to `propagate(..., propagator=my_backend)` or register it once via `register_propagator("my_name", my_factory)`.

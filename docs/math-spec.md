@@ -375,3 +375,58 @@ $$
 | JAX batching & domain check | Hoisted `sgp4init`, 64-obs `vmap`, persistent disk cache, auto-FD fallback | FD only | Scalar/loop JAX without SDP4/low-$h_p$ guard |
 | Midnight `jdsatepoch` fix | Yes (all paths) | Yes | Yes (patched in `0.2.0`) |
 | `σ` denominator | $6\lvert \mathcal{S} \rvert$ | `sigma_components * (N - 1)` (`1` or `6`) | $6(N - 1)$ |
+
+---
+
+## 9. SGP4-XP (`ephemeris_type=4`) & Modified ITC Extension
+
+When `model="sgp4-xp"` is selected (backed by external USSF Astrodynamics Standards `Sgp4Prop` shared libraries via the isolated worker [`_sgp4_xp_worker.py`](sgp4-xp.md)), TLE Tailor replaces the 7-parameter WGS-72 SGP4 model with an 8-parameter **EGM-96 SGP4-XP** model outputting Cartesian states in **TEME of Date**:
+
+### 9.1 EGM-96 constants & `ds50UTC` epoch mapping
+
+| Symbol | Code identifier | Exact value | Units |
+| --- | --- | --- | --- |
+| $\mu_{\text{XP}}$ | `MU_EGM96` | $398600.4415$ | $\mathrm{km^3\,s^{-2}}$ |
+| $R_{E,\text{XP}}$ | `RADIUS_EARTH_EGM96_KM` | $6378.1363$ | $\mathrm{km}$ |
+
+Epoch timestamps $t_{\text{epoch}}$ are mapped to exact floating-point days since `1949-12-31 00:00:00 UTC` (`ds50UTC`) using fixed-point `Decimal` arithmetic (`Decimal(86400)` s/day, `Decimal(1_000_000)` $\mathrm{\mu s/s}$). Semi-major axis $a$ converts to mean motion in revolutions per day via:
+
+$$
+n_{\text{rev/day}} = \frac{86400}{2\pi}\sqrt{\frac{\mu_{\text{XP}}}{a^3}}
+$$
+
+### 9.2 Eight-parameter equinoctial state & high-altitude drag seeding
+
+The optimization vector extends Section 3 with ballistic drag $\mathrm{BTERM}$ and solar radiation pressure $\mathrm{AGOM}$ ($\mathrm{m^2\,kg^{-1}}$):
+
+$$
+\mathbf{x}_{\text{XP}} = \begin{bmatrix} a & k_e & h_e & \lambda_e & p_e & q_e & \mathrm{BTERM} & \mathrm{AGOM} \end{bmatrix}^{\top} \in \mathbb{R}^8
+$$
+
+Either or both of `fixed_bterm` and `fixed_agom` may be held constant, reducing active solver columns to $p \in \{6, 7, 8\}$. When `initial_bterm=None` and `fixed_bterm=None`, `rv2coe` (with $\mu_{\text{XP}}$) initializes $a_0$ and $e_0 = \sqrt{k_e^2 + h_e^2}$, computes perigee altitude $h_p = a_0(1 - e_0) - R_{E,\text{XP}}$, and seeds:
+
+$$
+\mathrm{BTERM}_0 = \begin{cases} 0.0, & h_p \ge 2000\ \mathrm{km} \\ 0.02, & h_p < 2000\ \mathrm{km} \end{cases}, \qquad \mathrm{AGOM}_0 = 0.01\ \mathrm{m^2\,kg^{-1}}
+$$
+
+State normalization sets $\mathbf{s} = (R_{E,\text{XP}}^{-1}\mathbf{1}_3,\; v_c^{-1}\mathbf{1}_3)^{\top}$ with $v_c = \sqrt{\mu_{\text{XP}} / a_0}$.
+
+### 9.3 Batched finite-difference Jacobian, rank masking & parameter bounds
+
+All free-parameter trial perturbations are evaluated in a single batched IPC request using floor perturbations:
+
+$$
+\boldsymbol{\delta}_{\min,\text{XP}} = \left(10^{-4},\; 10^{-7},\; 10^{-7},\; 10^{-7},\; 10^{-7},\; 10^{-7},\; 10^{-5},\; 10^{-5}\right)^{\top}
+$$
+
+and relative step-limiting floors $\boldsymbol{\ell}_{\text{XP}} = (10^{-3}, 10^{-6}, 10^{-6}, 10^{-6}, 10^{-6}, 10^{-6}, 10^{-4}, 10^{-4})^{\top}$. Weighted Jacobian columns whose Euclidean norm satisfies:
+
+$$
+\|\mathbf{a}_c\|_2 \le 10^{-10}\max\!\left(\max_{0 \le j < p} \|\mathbf{a}_j\|_2,\; 1.0\right)
+$$
+
+are masked inactive (keeping zero-sensitivity drag columns cleanly zeroed on GEO/MEO arcs while retaining finite regularized parameter covariances on active columns). With `coe_limit=True`, trials enforce $e \in [0, 1 - 10^{-7}]$ and $\mathrm{BTERM}, \mathrm{AGOM} \in [-100, 100]\ \mathrm{m^2\,kg^{-1}}$.
+
+### 9.4 Modified ITC (`MEME`) ingestion & covariance unpacking
+
+Modified ITC epoch tokens `YYYYDDDHHMMSS[.fraction]` are parsed as aware UTC datetimes via `Decimal` microsecond rounding (`ROUND_HALF_UP`), rejecting `SS = 60` and leap-second-crossing intervals before coordinate conversion. States declared as `MEME` (`EarthMJ2000Eq`) follow Section 2.1 (`EarthMJ2000Eq` → `EarthICRF` via GMAT, then vectorized `GCRS` → `TEME` via offline Astropy), while `ITRS` and `EarthICRF` bypass GMAT directly. Optional 21-element lower-triangular covariance records $\{c_m\}_{m=0}^{20}$ (ordered row-major for $(i, j)$ with $0 \le j \le i \le 5$) reconstruct the symmetric $6\times 6$ covariance matrix $C_{ij} = C_{ji}$ at each epoch in the declared covariance frame (e.g., `UVW`).
