@@ -1,5 +1,13 @@
 # Release Notes
 
+## Unreleased
+
+- **Optional SGP4-XP (`ephemeris_type=4`) backend & 8-parameter solver (`model="sgp4-xp"`):**
+  - Added bring-your-own-binaries support for USSF Astrodynamics Standards `Sgp4Prop` shared libraries via isolated subprocess worker [`_sgp4_xp_worker.py`](sgp4-xp.md), `Sgp4XpPropagator`, `Sgp4XpSatellite`, and `fit_tle(..., model="sgp4-xp", fixed_bterm=..., fixed_agom=...)` (fitting equinoctial elements plus `BTERM` drag and `AGOM` SRP).
+  - Auto-seeds `BTERM = 0.0` at perigee altitudes $\ge 2000\ \mathrm{km}$, masks rank-deficient drag columns cleanly, and prefers Linux `IFORT` over `GFORTRAN` libraries to avoid `GLIBC_PRIVATE` conflicts.
+- **Modified ITC (`MEME` / SpaceX Starlink) ephemeris loader:**
+  - Added `load_modified_itc`, `read_modified_itc`, and `ModifiedItcEphemeris` under `tle_tailor.propagation` for reading `YYYYDDDHHMMSS.SSS` state + lower-triangular covariance ephemerides in `MEME` (`EarthMJ2000Eq`), `EarthICRF`, `TEME`, or `ITRS` with `start`/`stop`/`stride` filtering.
+
 ## 0.2.0
 
 - **New v2 equinoctial solver (`tle_tailor.fit_tle` / `tle_tailor.fitting.solver`):**

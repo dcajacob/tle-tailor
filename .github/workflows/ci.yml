@@ -108,6 +108,8 @@ jobs:
           tle_tailor/tests/test_propagator_api.py
           tle_tailor/tests/test_gmatpy_propagation.py
           tle_tailor/tests/test_local_gmat_propagation.py
+          tle_tailor/tests/test_sgp4_xp.py
+          tle_tailor/tests/test_modified_itc.py
           tle_tailor/tests/test_fixed_bstar_long_arc.py
           tle_tailor/tests/test_coordinate_epochs.py
           tle_tailor/tests/test_solver_v2.py

@@ -9,7 +9,8 @@ TLE Tailor handles that pipeline end to end so spacecraft teams can generate ini
 ## What you can do with it
 
 - **Pre-launch & deployment predictions → TLE:** Take osculating Keplerian elements or a Cartesian deployment state, propagate a high-fidelity numerical reference trajectory with the bundled **`gmatpy`** backend (no separate GMAT install needed), and fit a TLE to it.
-- **Onboard GPS / supplied ephemerides → TLE:** Fit a TLE directly to time-series TEME or ITRS position/velocity observations without re-propagating.
+- **Onboard GPS / supplied ephemerides → TLE:** Fit a TLE directly to time-series TEME, ITRS, or Modified ITC (`MEME` / Starlink) position/velocity observations without re-propagating.
+- **Optional SGP4-XP (`ephemeris_type=4`) support:** Bring your own USSF Astrodynamics Standards `Sgp4Prop` shared libraries (`SGP4_XP_LIB_PATH`) to propagate Type 4 TLEs or fit 8-parameter EGM96 + `BTERM` drag + `AGOM` SRP TLEs with `fit_tle(..., model="sgp4-xp")`.
 - **Fast derivatives — FD or JAX autodiff:** Solve with central finite differences out of the box, or install `tle-tailor[jax]` for analytical forward-mode Jacobians via JAX (`sgp4_jax`) with persistent disk compilation caching and automatic finite-difference fallback on deep-space, low-perigee, or near-singular orbits.
 - **Tackle short launch arcs cleanly:** Hold `B*` fixed (`--fixed-bstar` / `fixed_bstar=...`) on short 2–4 hour pre-launch arcs so unmodeled gravity/drag residuals don't inflate `B*` and ruin next-day pass predictions.
 - **Look up catalog TLEs:** Fetch current TLEs from Space-Track with optional interactive or environment credentials (`tle-tailor[spacetrack]`).
@@ -81,7 +82,7 @@ Full documentation lives at **[tle-tailor.readthedocs.io](https://tle-tailor.rea
 - **Get started:** [Quickstart](QUICKSTART.md) · [Installation](docs/installation.md)
 - **User guides:** [Deployment predictions](docs/deployment.md) · [Supplied ephemerides](docs/ephemerides.md) · [Accuracy & limitations](docs/accuracy.md) · [Space-Track](docs/spacetrack.md) · [Scripts & notebooks](docs/workflows.md)
 - **Walkthroughs:** [Deployment prediction](docs/walkthrough-deployment.md) · [GPS ephemeris](docs/walkthrough-gps.md) · [NovAtel EDIE logs](docs/walkthrough-edie.md)
-- **Reference:** [Python API](docs/api.md) · [CLI reference](docs/cli.md) · [Propagators & frames](docs/propagators.md) · [Bundled GMAT (`gmatpy`)](docs/gmatpy.md) · [External GMAT](docs/local_gmat.md) · [Theory & internals](docs/theory.md) · [Mathematical specification](docs/math-spec.md)
+- **Reference:** [Python API](docs/api.md) · [CLI reference](docs/cli.md) · [Propagators & frames](docs/propagators.md) · [Bundled GMAT (`gmatpy`)](docs/gmatpy.md) · [External GMAT](docs/local_gmat.md) · [SGP4-XP (Type 4)](docs/sgp4-xp.md) · [Theory & internals](docs/theory.md) · [Mathematical specification](docs/math-spec.md)
 - **Validation & project:** [Validation results](docs/validation-results.md) · [Performance benchmarks](docs/performance.md) · [Release notes](docs/release-notes.md)
 
 ## Attribution & License

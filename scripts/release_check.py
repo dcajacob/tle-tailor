@@ -33,7 +33,8 @@ REQUIRED_NOTEBOOK_IDS = {
 }
 TEST_FILES = (
     'test_core_functions.py', 'test_gmatpy_propagation.py', 'test_propagator_api.py',
-    'test_local_gmat_propagation.py', 'test_spacetrack_auth.py',
+    'test_local_gmat_propagation.py', 'test_sgp4_xp.py', 'test_modified_itc.py',
+    'test_spacetrack_auth.py',
     'test_accuracy_regression.py', 'test_accuracy_coe.py', 'test_coordinate_epochs.py',
     'test_config_portability.py', 'test_workflow_notebooks.py', 'test_no_bstar_notebook.py',
     'test_fixed_bstar_long_arc.py', 'test_mission_workflow_dispatch.py', 'test_release_check.py',
@@ -51,6 +52,12 @@ ALLOWED_TEST_SKIPS = {
         'Requires the separate, explicitly configured legacy API; not the bundled backend.',
     'test_native_local_gmat_tle_uses_independent_sgp4_initial_state':
         'Requires the separate, explicitly configured legacy API; not the bundled backend.',
+    'test_native_sgp4_xp_propagation_and_parse':
+        'Requires user-supplied USSF Astrodynamics Standards Sgp4Prop binaries (SGP4_XP_LIB_PATH); offline SGP4-XP contracts still run.',
+    'test_native_sgp4_xp_fit_near_circular_leo_and_fixed_params':
+        'Requires user-supplied USSF Astrodynamics Standards Sgp4Prop binaries (SGP4_XP_LIB_PATH); offline SGP4-XP contracts still run.',
+    'test_native_sgp4_xp_geo_handles_inactive_bterm_cleanly':
+        'Requires user-supplied USSF Astrodynamics Standards Sgp4Prop binaries (SGP4_XP_LIB_PATH); offline SGP4-XP contracts still run.',
     'test_source_history_inventory_and_companions_are_complete':
         'Original research notebook history is intentionally absent from distributions.',
     'test_scratch_resolver_keeps_generated_writes_out_of_preserved_inputs':
@@ -292,7 +299,8 @@ else:
     iers.conf.auto_max_age = None
 ''')
     environment = os.environ.copy()
-    for name in ('GMAT_API_PATH', 'GMAT_PYTHON', 'SPACETRACK_USER', 'SPACETRACK_PWD', 'PYTHONHOME',
+    for name in ('GMAT_API_PATH', 'GMAT_PYTHON', 'SGP4_XP_LIB_PATH', 'ASTROSTDS_LIB_PATH',
+                 'SPACETRACK_USER', 'SPACETRACK_PWD', 'PYTHONHOME',
                  'TLE_TAILOR_DATA_DIR', 'TLE_TAILOR_EPHEMERIS'):
         environment.pop(name, None)
     environment.update(PYTHONDONTWRITEBYTECODE='1', PYTHONPATH=os.pathsep.join([str(support), str(root)]),

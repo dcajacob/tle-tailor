@@ -49,6 +49,8 @@ _JAX_CHUNK_SIZE = 64
 _JAX_CACHE_CONFIGURED = False
 _LIMIT_FLOOR = np.array([1e-3, 1e-6, 1e-6, 1e-6, 1e-6, 1e-6, 1e-6], dtype=float)
 _MIN_FD_DELTA = np.array([1e-4, 1e-7, 1e-7, 1e-7, 1e-7, 1e-7, 1e-7], dtype=float)
+_LIMIT_FLOOR_XP = np.array([1e-3, 1e-6, 1e-6, 1e-6, 1e-6, 1e-6, 1e-4, 1e-4], dtype=float)
+_MIN_FD_DELTA_XP = np.array([1e-4, 1e-7, 1e-7, 1e-7, 1e-7, 1e-7, 1e-5, 1e-5], dtype=float)
 
 
 def _timescale():
@@ -68,10 +70,10 @@ def coe2eqn(a, e, i, raan, argp, mean_anomaly):
     return (float(a), float(ke), float(he), float(le), float(pe), float(qe))
 
 
-def _osculating_eqn_from_state(r, v):
+def _osculating_eqn_from_state(r, v, *, mu=wgs72.mu):
     """Convert an osculating TEME state to equinoctial elements, handling rv2coe undefined sentinels."""
     p, a, ecc, incl, omega, argp, _nu, mean_anomaly, arglat, truelon, lonper = rv2coe(
-        r, v, wgs72.mu
+        r, v, mu
     )
     if p >= 999999.0 or a >= 999999.0 or ecc >= 999999.0 or incl >= 999999.0:
         raise FitError("the initial osculating orbit is degenerate or non-elliptic")
@@ -174,11 +176,12 @@ def create_sgp4_sat(
     return EarthSatellite.from_satrec(satrec, _timescale())
 
 
-def limit_dx(elements, dx, iteration):
+def limit_dx(elements, dx, iteration, *, floor=None):
     """Limit relative parameter updates without reversing sign on negative elements."""
     elems = np.asarray(elements, dtype=float)
     limited = np.array(dx, dtype=float, copy=True)
-    denom = np.maximum(np.abs(elems), _LIMIT_FLOOR)
+    floor_arr = _LIMIT_FLOOR if floor is None else np.asarray(floor, dtype=float)
+    denom = np.maximum(np.abs(elems), floor_arr)
     ratios = np.abs(limited) / denom
     for idx, ratio in enumerate(ratios):
         if ratio > 10.0:
@@ -351,6 +354,10 @@ class TleFitResult:
     jacobian: np.ndarray
     jacobian_evaluations: int
     trial_evaluations: int
+    model: str = "sgp4"
+    fixed_bterm: float | None = None
+    fixed_agom: float | None = None
+    tle_csv: str | None = None
 
 
 def _propagate_offsets(model, offsets):
@@ -452,13 +459,404 @@ def warmup_jax(*, cache_dir=None) -> float:
     return float(time.perf_counter() - t0)
 
 
+def _state_rms(predicted, truth_states):
+    diff = np.asarray(truth_states, dtype=float) - np.asarray(predicted, dtype=float)
+    rms = np.sqrt(np.mean(np.sum(diff**2, axis=2), axis=0))
+    if not np.all(np.isfinite(rms)):
+        raise FitError("RMS evaluation returned nonfinite values")
+    return float(rms[0]), float(rms[1])
+
+
+def _fit_tle_sgp4_xp(
+    *,
+    times,
+    obs_states,
+    epoch_obs,
+    epoch_dt,
+    offsets,
+    selected,
+    selected_offsets,
+    variances_arr,
+    method,
+    central_diff,
+    max_iter,
+    max_damping_retries,
+    lamda,
+    regularization,
+    rms_epsilon,
+    percent_chg,
+    dx_limit,
+    coe_limit,
+    satnum,
+    classification,
+    intldesg,
+    elnum,
+    revnum,
+    allow_fd_fallback,
+    fixed_bterm,
+    bterm_val,
+    fixed_agom,
+    agom_val,
+    sgp4_xp_lib_path,
+) -> TleFitResult:
+    from tle_tailor.propagation.sgp4_xp import (
+        MU_EGM96,
+        RADIUS_EARTH_EGM96_KM,
+        Sgp4XpSatellite,
+        build_xp_tle_array,
+        datetime_to_ds50_utc,
+        get_sgp4_xp_client,
+        resolve_sgp4_xp_lib_path,
+        tle_checksum,
+    )
+
+    lib_dir = resolve_sgp4_xp_lib_path(sgp4_xp_lib_path)
+    client = get_sgp4_xp_client(lib_dir)
+
+    epoch_ds50 = datetime_to_ds50_utc(epoch_dt)
+    initial_eqn, init_a = _osculating_eqn_from_state(*obs_states[epoch_obs], mu=MU_EGM96)
+    if bterm_val is None:
+        init_ecc = float(np.hypot(initial_eqn[1], initial_eqn[2]))
+        perigee_alt_km = init_a * (1.0 - init_ecc) - RADIUS_EARTH_EGM96_KM
+        bterm_val = 0.0 if perigee_alt_km >= 2000.0 else 0.02
+    elements = np.asarray((*initial_eqn, float(bterm_val), float(agom_val)), dtype=float)
+    free_indices = [0, 1, 2, 3, 4, 5]
+    if fixed_bterm is None:
+        free_indices.append(6)
+    if fixed_agom is None:
+        free_indices.append(7)
+    free_idx = np.asarray(free_indices, dtype=int)
+    n_params = len(free_idx)
+
+    scale = np.repeat([1.0 / RADIUS_EARTH_EGM96_KM, 1.0 / np.sqrt(MU_EGM96 / init_a)], 3)
+    inv_std = 1.0 / variances_arr
+    weight = inv_std**2
+    sqrt_sw = inv_std / scale
+
+    def xa_for(values):
+        vals = np.asarray(values, dtype=float)
+        if vals.shape != (8,) or not np.isfinite(vals).all() or vals[0] <= 0.0:
+            raise FitError("trial semi-major axis must be finite and positive")
+        coe = eqn2coe(*vals[:6])
+        if not (0.0 <= coe[1] < 1.0):
+            raise FitError("trial eccentricity must lie in [0, 1)")
+        return build_xp_tle_array(
+            (*coe, vals[6], vals[7]),
+            epoch_ds50,
+            satnum=satnum,
+            classification=classification,
+            intldesg=intldesg,
+            elnum=elnum,
+            revnum=revnum,
+        )
+
+    def evaluate(values):
+        xa_tle, xs_tle = xa_for(values)
+        try:
+            predicted = client.propagate_batch([(xa_tle, xs_tle)], offsets)[0]
+        except RuntimeError as exc:
+            raise FitError(str(exc)) from exc
+        if predicted is None:
+            raise FitError("SGP4-XP cannot propagate trial orbital elements")
+        residuals = (obs_states - predicted).reshape(-1, 6)
+        cost = float(np.sum((residuals[selected] ** 2) * weight))
+        if not np.isfinite(cost):
+            raise FitError("trial residuals are nonfinite")
+        return predicted, residuals, cost
+
+    predicted, residuals, cost = evaluate(elements)
+    effective_method = "fd"
+    fallback_reason = None
+    if method == "jax":
+        issue = "SGP4-XP is a binary propagator and does not support JAX automatic differentiation"
+        if not allow_fd_fallback:
+            raise ValueError(issue)
+        fallback_reason = issue
+        warnings.warn(
+            f"Falling back to central finite differences: {issue}",
+            UserWarning,
+            stacklevel=3,
+        )
+
+    sigmas = []
+    steps = []
+    dampings = []
+    converged = False
+    termination = "iteration limit"
+    jacobian_evaluations = 0
+    trial_evaluations = 1
+    last_jacobian = np.full((6, n_params), np.nan, dtype=float)
+    last_A_eq = last_col_scale = last_active = None
+    lamda_floor = 1e-12 if regularization == "marquardt" else 1e-3
+    current_lamda = float(lamda)
+    nu = 2.0
+
+    for iteration in range(max_iter):
+        nominal_selected = predicted[selected].reshape(-1, 6)
+        batch_trials = []
+        meta = []
+        deltas = []
+        for col, p_idx in enumerate(free_idx):
+            delta = max(abs(float(elements[p_idx])) * percent_chg, float(_MIN_FD_DELTA_XP[p_idx]))
+            step = 0.5 * delta if central_diff else delta
+            deltas.append((delta, step))
+            pert = np.zeros(8, dtype=float)
+            pert[p_idx] = step
+            try:
+                batch_trials.append(xa_for(elements + pert))
+                meta.append((col, 0))
+            except FitError:
+                pass
+            if central_diff:
+                try:
+                    batch_trials.append(xa_for(elements - pert))
+                    meta.append((col, 1))
+                except FitError:
+                    pass
+
+        batch_out = (
+            client.propagate_batch(batch_trials, selected_offsets) if batch_trials else []
+        )
+        endpoints: dict[tuple[int, int], np.ndarray] = {}
+        for (col, side), res_arr in zip(meta, batch_out):
+            if res_arr is not None:
+                endpoints[(col, side)] = res_arr.reshape(-1, 6)
+
+        jacobian = np.empty((len(selected_offsets), 6, n_params), dtype=float)
+        for col, p_idx in enumerate(free_idx):
+            delta, step = deltas[col]
+            plus = endpoints.get((col, 0))
+            minus = endpoints.get((col, 1)) if central_diff else nominal_selected
+            if plus is not None and minus is not None:
+                diff = plus - minus
+                denom_step = delta
+            elif plus is not None:
+                diff = plus - nominal_selected
+                denom_step = step
+            elif minus is not None and central_diff:
+                diff = nominal_selected - minus
+                denom_step = step
+            else:
+                raise FitError(f"Finite difference perturbation failed for parameter column {col}")
+            norm_delta = denom_step / RADIUS_EARTH_EGM96_KM if p_idx == 0 else denom_step
+            jacobian[:, :, col] = (diff * scale) / norm_delta
+        jacobian_evaluations += 1
+
+        last_jacobian = jacobian[-1].copy()
+        A = (jacobian * sqrt_sw[None, :, None]).reshape(-1, n_params)
+        b = (residuals[selected] * inv_std[None, :]).reshape(-1)
+        if not np.isfinite(A).all() or not np.isfinite(b).all():
+            raise FitError("weighted Jacobian or residuals became nonfinite")
+        col_norms = np.linalg.norm(A, axis=0)
+        max_norm = max(float(np.max(col_norms)), 1.0)
+        active = col_norms > 1e-10 * max_norm
+        if regularization == "marquardt":
+            col_scale = np.maximum(col_norms, 1e-10 * max_norm)
+        else:
+            col_scale = np.ones(n_params, dtype=float)
+        A_eq = np.zeros_like(A)
+        A_eq[:, active] = A[:, active] / col_scale[None, active]
+        last_A_eq, last_col_scale, last_active = A_eq, col_scale, active
+        sigma_now = float(np.sqrt(cost / (6.0 * len(selected))))
+
+        accepted = None
+        for _retry in range(max_damping_retries):
+            if current_lamda > 0.0:
+                aug_A = np.vstack([A_eq, np.sqrt(current_lamda) * np.eye(n_params, dtype=float)])
+                aug_b = np.concatenate([b, np.zeros(n_params, dtype=float)])
+            else:
+                aug_A, aug_b = A_eq, b
+            try:
+                step_eq, *_ = np.linalg.lstsq(aug_A, aug_b, rcond=None)
+            except np.linalg.LinAlgError:
+                trial_cost = np.inf
+            else:
+                step_eq[~active] = 0.0
+                step_reduced = step_eq / col_scale
+                step_reduced[~active] = 0.0
+                step_reduced[0] *= RADIUS_EARTH_EGM96_KM
+                dx = np.zeros(8, dtype=float)
+                dx[free_idx] = step_reduced
+                if dx_limit:
+                    dx = limit_dx(elements, dx, iteration, floor=_LIMIT_FLOOR_XP)
+                    if fixed_bterm is not None:
+                        dx[6] = 0.0
+                    if fixed_agom is not None:
+                        dx[7] = 0.0
+                trial = elements + dx
+                if coe_limit:
+                    trial_coe = list(eqn2coe(*trial[:6]))
+                    trial_coe[1] = float(np.clip(trial_coe[1], 0.0, 1.0 - 1e-7))
+                    trial_bterm = (
+                        bterm_val if fixed_bterm is not None else float(np.clip(trial[6], -100.0, 100.0))
+                    )
+                    trial_agom = (
+                        agom_val if fixed_agom is not None else float(np.clip(trial[7], -100.0, 100.0))
+                    )
+                    trial = np.asarray((*coe2eqn(*trial_coe), trial_bterm, trial_agom), dtype=float)
+                actual_dx = trial - elements
+                actual_dx[3] = (actual_dx[3] + np.pi) % (2.0 * np.pi) - np.pi
+                if fixed_bterm is not None:
+                    actual_dx[6] = 0.0
+                if fixed_agom is not None:
+                    actual_dx[7] = 0.0
+                trial_evaluations += 1
+                try:
+                    trial_pred, trial_res, trial_cost = evaluate(trial)
+                except FitError:
+                    trial_cost = np.inf
+            if np.isfinite(trial_cost) and trial_cost <= cost:
+                actual_step_eq = np.zeros(n_params, dtype=float)
+                if np.any(active):
+                    scaled_dx = actual_dx[free_idx].copy()
+                    scaled_dx[0] /= RADIUS_EARTH_EGM96_KM
+                    actual_step_eq[active] = scaled_dx[active] * col_scale[active]
+                pred_res = b - A_eq @ actual_step_eq
+                pred_red = max(cost - float(np.dot(pred_res, pred_res)), 1e-30)
+                rho = (cost - trial_cost) / pred_red
+                accepted = (trial, trial_pred, trial_res, trial_cost, actual_dx, rho, current_lamda)
+                break
+            if current_lamda == 0.0:
+                break
+            current_lamda = max(current_lamda * nu, lamda_floor)
+            nu = min(nu * 2.0, 16.0)
+
+        if accepted is None:
+            if sigma_now < min(rms_epsilon, 1e-6):
+                converged = True
+                termination = "numerical floor reached"
+            elif current_lamda == 0.0:
+                termination = "undamped step did not improve cost"
+            else:
+                termination = f"no improving trial after {max_damping_retries} damping attempts"
+            break
+
+        prev_cost = cost
+        elements, predicted, residuals, cost, dx, rho, used_lamda = accepted
+        sigma = float(np.sqrt(cost / (6.0 * len(selected))))
+        sigmas.append(sigma)
+        steps.append(dx.copy())
+        dampings.append(float(used_lamda))
+        if current_lamda > 0.0:
+            if rho >= 0.75:
+                current_lamda = max(lamda_floor, current_lamda / 10.0)
+            elif rho >= 0.25:
+                current_lamda = max(lamda_floor, current_lamda / 3.0)
+            else:
+                current_lamda = min(current_lamda * 2.0, 1e12)
+            nu = 2.0
+
+        rel_cost = max(prev_cost - cost, 0.0) / max(prev_cost, 1e-30)
+        rel_step = float(
+            np.max(np.abs(dx[free_idx]) / np.maximum(np.abs(elements[free_idx]), _LIMIT_FLOOR_XP[free_idx]))
+        )
+        step_converged = rel_step < rms_epsilon and sigma < rms_epsilon
+        cost_converged = rel_cost < rms_epsilon and (used_lamda <= 1e-2 or rel_step < rms_epsilon)
+        if step_converged or cost_converged:
+            converged = True
+            termination = (
+                "weighted RMS and relative step criteria met"
+                if step_converged
+                else "relative cost change criterion met"
+            )
+            break
+
+    if not sigmas:
+        sigmas.append(float(np.sqrt(cost / (6.0 * len(selected)))))
+
+    covariance = np.zeros((n_params, n_params), dtype=float)
+    if last_A_eq is not None and np.any(last_active):
+        try:
+            _, svals, vt = np.linalg.svd(last_A_eq[:, last_active], full_matrices=False)
+            if svals.size > 0 and svals[0] > 0.0:
+                keep = svals > 1e-12 * svals[0]
+                inv_s2 = np.where(keep, 1.0 / np.where(keep, svals**2, 1.0), 0.0)
+                sub = (vt.T * inv_s2) @ vt
+                inv_d = 1.0 / last_col_scale[last_active]
+                sub = (inv_d[:, None] * sub) * inv_d[None, :]
+                idx = np.flatnonzero(last_active)
+                covariance[np.ix_(idx, idx)] = sub
+        except np.linalg.LinAlgError:
+            covariance = np.full((n_params, n_params), np.nan, dtype=float)
+    if np.isfinite(covariance).all():
+        covariance[0, :] *= RADIUS_EARTH_EGM96_KM
+        covariance[:, 0] *= RADIUS_EARTH_EGM96_KM
+
+    final_xa, final_xs = xa_for(elements)
+    export_vals = np.array(elements, dtype=float, copy=True)
+    if abs(float(export_vals[6])) < 1e-10:
+        export_vals[6] = 0.0
+    if abs(float(export_vals[7])) < 1e-10:
+        export_vals[7] = 0.0
+    export_xa, export_xs = xa_for(export_vals)
+    tle_lines, tle_csv = client.export_tle(export_xa, export_xs)
+    if len(tle_lines) != 2 or any(len(line) != 69 for line in tle_lines) or tle_lines[0][62] != "4":
+        raise FitError("exported Type 4 TLE lines did not match standard 69-character format")
+    for line in tle_lines:
+        if not line[-1].isdigit() or line[-1] != tle_checksum(line[:68]):
+            raise FitError("exported Type 4 TLE failed checksum verification")
+
+    py_times = times.to_pydatetime()
+    full_pred = client.propagate_array_ds50(final_xa, final_xs, py_times)
+    exp_pred = client.propagate_lines(tle_lines[0], tle_lines[1], py_times)
+    position_rms_km, velocity_rms_km_s = _state_rms(full_pred, obs_states)
+    exported_position_rms_km, exported_velocity_rms_km_s = _state_rms(exp_pred, obs_states)
+
+    elements_coe = np.asarray((*eqn2coe(*elements[:6]), elements[6], elements[7]), dtype=float)
+    satellite = Sgp4XpSatellite(
+        tle_lines=tle_lines,
+        csv_line=tle_csv,
+        xa_tle=tuple(float(v) for v in final_xa),
+        xs_tle=final_xs,
+        epoch=epoch_dt,
+        lib_path=lib_dir,
+    )
+
+    return TleFitResult(
+        satellite=satellite,
+        tle_lines=tle_lines,
+        elements_coe=elements_coe,
+        elements_eqn=elements.copy(),
+        epoch=epoch_dt,
+        iterations=len(steps),
+        converged=converged,
+        termination=termination,
+        method=method,
+        effective_method=effective_method,
+        fallback_reason=fallback_reason,
+        fixed_bstar=None,
+        position_rms_km=position_rms_km,
+        velocity_rms_km_s=velocity_rms_km_s,
+        exported_position_rms_km=exported_position_rms_km,
+        exported_velocity_rms_km_s=exported_velocity_rms_km_s,
+        weighted_sigma=float(sigmas[-1]),
+        sigmas=sigmas,
+        steps=steps,
+        dampings=dampings,
+        covariance=covariance,
+        jacobian=last_jacobian,
+        jacobian_evaluations=jacobian_evaluations,
+        trial_evaluations=trial_evaluations,
+        model="sgp4-xp",
+        fixed_bterm=float(fixed_bterm) if fixed_bterm is not None else None,
+        fixed_agom=float(fixed_agom) if fixed_agom is not None else None,
+        tle_csv=tle_csv,
+    )
+
+
 def fit_tle(
     observations,
     states=None,
     *,
     method="fd",
+    model="sgp4",
     fixed_bstar=None,
     initial_bstar=1e-6,
+    fixed_bterm=None,
+    initial_bterm=None,
+    fixed_agom=None,
+    initial_agom=0.01,
+    sgp4_xp_lib_path=None,
     epoch_obs=0,
     central_diff=True,
     max_iter=35,
@@ -480,11 +878,19 @@ def fit_tle(
     last_obs=None,
     obs_stride=1,
 ) -> TleFitResult:
-    """Fit an SGP4 TLE to TEME (km, km/s) observations using equinoctial elements."""
+    """Fit an SGP4 or SGP4-XP TLE to TEME (km, km/s) observations using equinoctial elements."""
     if method not in ("fd", "jax"):
         raise ValueError("method must be 'fd' or 'jax'")
+    if model not in ("sgp4", "sgp4-xp"):
+        raise ValueError("model must be 'sgp4' or 'sgp4-xp'")
     if regularization not in ("identity", "marquardt"):
         raise ValueError("regularization must be 'identity' or 'marquardt'")
+    if model == "sgp4" and (fixed_bterm is not None or fixed_agom is not None):
+        raise ValueError("fixed_bterm and fixed_agom are only supported with model='sgp4-xp'")
+    if model == "sgp4-xp" and fixed_bstar is not None:
+        raise ValueError("fixed_bstar is not supported with model='sgp4-xp'; use fixed_bterm and fixed_agom")
+    if sgp4_xp_lib_path is not None and not isinstance(sgp4_xp_lib_path, (str, os.PathLike)):
+        raise TypeError("sgp4_xp_lib_path must be a path or None")
     _validate_tle_metadata(satnum, classification, intldesg, elnum, revnum, ops_mode)
 
     if states is None:
@@ -544,6 +950,56 @@ def fit_tle(
     if variances_arr.shape != (6,) or not np.isfinite(variances_arr).all() or np.any(variances_arr <= 0.0):
         raise ValueError("six positive observation standard deviations are required")
 
+    epoch_dt = times[epoch_obs].to_pydatetime()
+    if not (1957 <= epoch_dt.year <= 2056):
+        raise ValueError("TLE epoch year must be between 1957 and 2056")
+    offsets = np.asarray((times - times[epoch_obs]).total_seconds(), dtype=float) / 60.0
+    selected = np.arange(len(times))
+    selected_offsets = offsets[selected]
+
+    if model == "sgp4-xp":
+        bterm_seed = fixed_bterm if fixed_bterm is not None else initial_bterm
+        if bterm_seed is not None and (
+            isinstance(bterm_seed, bool)
+            or not np.isfinite(bterm_seed)
+            or not (-100.0 <= float(bterm_seed) <= 100.0)
+        ):
+            raise ValueError("BTerm seed/fixed value must be finite and in [-100, 100]")
+        agom_val = fixed_agom if fixed_agom is not None else initial_agom
+        if isinstance(agom_val, bool) or not np.isfinite(agom_val) or not (-100.0 <= float(agom_val) <= 100.0):
+            raise ValueError("AGOM seed/fixed value must be finite and in [-100, 100]")
+        return _fit_tle_sgp4_xp(
+            times=times,
+            obs_states=obs_states,
+            epoch_obs=epoch_obs,
+            epoch_dt=epoch_dt,
+            offsets=offsets,
+            selected=selected,
+            selected_offsets=selected_offsets,
+            variances_arr=variances_arr,
+            method=method,
+            central_diff=central_diff,
+            max_iter=max_iter,
+            max_damping_retries=max_damping_retries,
+            lamda=lamda,
+            regularization=regularization,
+            rms_epsilon=rms_epsilon,
+            percent_chg=percent_chg,
+            dx_limit=dx_limit,
+            coe_limit=coe_limit,
+            satnum=satnum,
+            classification=classification,
+            intldesg=intldesg,
+            elnum=elnum,
+            revnum=revnum,
+            allow_fd_fallback=allow_fd_fallback,
+            fixed_bterm=fixed_bterm,
+            bterm_val=float(bterm_seed) if bterm_seed is not None else None,
+            fixed_agom=fixed_agom,
+            agom_val=float(agom_val),
+            sgp4_xp_lib_path=sgp4_xp_lib_path,
+        )
+
     bstar_val = fixed_bstar if fixed_bstar is not None else initial_bstar
     if isinstance(bstar_val, bool) or not np.isfinite(bstar_val) or not (-1.0 <= float(bstar_val) <= 1.0):
         raise ValueError("B* seed/fixed value must be finite and in [-1, 1]")
@@ -551,13 +1007,6 @@ def fit_tle(
 
     if method == "jax":
         _require_jax()
-
-    epoch_dt = times[epoch_obs].to_pydatetime()
-    if not (1957 <= epoch_dt.year <= 2056):
-        raise ValueError("TLE epoch year must be between 1957 and 2056")
-    offsets = np.asarray((times - times[epoch_obs]).total_seconds(), dtype=float) / 60.0
-    selected = np.arange(len(times))
-    selected_offsets = offsets[selected]
 
     initial_eqn, init_a = _osculating_eqn_from_state(*obs_states[epoch_obs])
     elements = np.asarray((*initial_eqn, bstar_val), dtype=float)

@@ -56,6 +56,7 @@ class TLEOrbit:
 
     satellite: object
     epoch: object = None
+    lines: tuple[str, str] | None = None
 
     def __post_init__(self):
         from sgp4.conveniences import sat_epoch_datetime
@@ -64,10 +65,16 @@ class TLEOrbit:
             raise TypeError("satellite must be an SGP4 Satrec or a Skyfield EarthSatellite")
         epoch = sat_epoch_datetime(self.model) if self.epoch is None else self.epoch
         object.__setattr__(self, "epoch", _utc_epoch(epoch))
+        if self.lines is not None:
+            object.__setattr__(self, "lines", tuple(self.lines))
 
     @property
     def model(self):
         return getattr(self.satellite, "model", self.satellite)
+
+    @property
+    def ephtype(self) -> int:
+        return int(getattr(self.model, "ephtype", 0))
 
     @classmethod
     def from_lines(cls, line1, line2, *, epoch=None):
@@ -91,11 +98,16 @@ class TLEOrbit:
             sat = Satrec.twoline2rv(l1, l2)
         except (ValueError, OverflowError) as exc:
             raise ValueError("Invalid TLE orbital elements or epoch") from exc
-        if sat.error:
+        if sat.error and getattr(sat, "ephtype", 0) != 4:
             raise ValueError("Invalid TLE orbital elements or epoch")
-        return cls(sat, epoch)
+        return cls(sat, epoch, lines=(l1, l2))
 
     def to_cartesian(self):
+        if self.ephtype == 4:
+            raise ValueError(
+                "SGP4-XP (ephemeris type 4) TLEs cannot use standard SGP4 to_cartesian(); "
+                "use propagate(orbit, [0.0], propagator='sgp4-xp')"
+            )
         from .backends import sgp4_state
         return CartesianState(sgp4_state(self.model, self.epoch), self.epoch, "TEME")
 
@@ -180,7 +192,7 @@ def register_propagator(name, factory, *, replace=False):
 
 def available_propagators():
     """Names that can be selected; library availability is checked on use."""
-    return tuple(sorted({"sgp4", "gmatpy", "gmat", *_FACTORIES}))
+    return tuple(sorted({"sgp4", "sgp4-xp", "gmatpy", "gmat", *_FACTORIES}))
 
 
 def get_propagator(name="gmatpy", **options) -> Propagator:
@@ -191,6 +203,9 @@ def get_propagator(name="gmatpy", **options) -> Propagator:
         from .backends import GmatpyPropagator, Sgp4Propagator
         if name == "sgp4":
             backend = Sgp4Propagator(**options)
+        elif name == "sgp4-xp":
+            from .sgp4_xp import Sgp4XpPropagator
+            backend = Sgp4XpPropagator(**options)
         elif name == "gmatpy":
             backend = GmatpyPropagator(**options)
         elif name == "gmat":
